@@ -96,9 +96,15 @@ let S=defaults(),sel='1',talking=false;
 const C=()=>S.c[sel], fkey=n=>n=='ch'?sel:n;
 const draw=[];
 function drag(e,get,set,range){
-  let y0,v0;
-  e.addEventListener('pointerdown',ev=>{ev.preventDefault();y0=ev.clientY;v0=get();e.setPointerCapture(ev.pointerId)});
-  e.addEventListener('pointermove',ev=>{if(e.hasPointerCapture(ev.pointerId))set(v0+(y0-ev.clientY)/range())});
+  let y0,v0,moving=false;const TH=6;   /* geser minimal 6 px baru dianggap menggeser; klik biasa tidak mengubah nilai */
+  e.addEventListener('pointerdown',ev=>{ev.preventDefault();y0=ev.clientY;v0=get();moving=false;e.setPointerCapture(ev.pointerId)});
+  e.addEventListener('pointermove',ev=>{
+    if(!e.hasPointerCapture(ev.pointerId))return;
+    if(!moving){if(Math.abs(y0-ev.clientY)<TH)return;moving=true;y0=ev.clientY;v0=get()}
+    set(v0+(y0-ev.clientY)/range());
+  });
+  e.addEventListener('pointerup',()=>{moving=false});
+  e.addEventListener('pointercancel',()=>{moving=false});
 }
 function slider(e,label,min,max){e.tabIndex=0;e.setAttribute('role','slider');e.setAttribute('aria-label',label);e.setAttribute('aria-valuemin',min);e.setAttribute('aria-valuemax',max)}
 
@@ -151,7 +157,7 @@ const toggles={};
 });
 function menu(id,label,x,y,w,h,opts){const s=el('select');s.id=id;s.setAttribute('aria-label',label);s.innerHTML=opts.map(([v,t])=>`<option value="${v}" style="color:#000">${t}</option>`).join('');return put(s,x,y,w,h)}
 menu('preset','Preset',971,15,131,59,[['default','Default'],['vokal','Vokal'],['podcast','Podcast'],['karaoke','Karaoke']]);
-menu('fxtype','Jenis efek',310,642,267,48,[['hall','Reverb Hall'],['room','Reverb Room'],['echo','Echo saja']]);
+menu('fxtype','Jenis efek',310,642,267,48,[['hall','Reverb Hall'],['room','Reverb Room'],['echo','Echo saja'],['dangdut','Reverb + Delay']]);
 const fxName=put(el('div','patch'),320,652,215,29),prName=put(el('div','patch'),980,45,88,23);
 fxName.style.fontSize=26/W*100+'cqw';prName.style.fontSize=21/W*100+'cqw';
 function names(){
@@ -212,7 +218,12 @@ function impulse(sec){
   for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3)}
   return b;
 }
+/* simpan otomatis pengaturan terakhir (dipulihkan saat aplikasi dibuka lagi) */
+let saveT;
+const saveLast=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{
+  localStorage.setItem('voxmix-last-1',JSON.stringify({v:1,S,sel,src:Object.fromEntries(IDS.map(i=>[i,src[i].type]))}))}catch(e){}},300)};
 function apply(){
+  saveLast();
   if(NATIVE)send({type:'state',S,talking});
   if(!N||NATIVE)return;
   const set=(p,v)=>p.setTargetAtTime(v,ac.currentTime,.02);
@@ -228,7 +239,7 @@ function apply(){
     set(n.pan.pan,k.pan/100);
     set(n.fxs.gain,t.fxon?k.fxmix/100:0);
     set(n.rev.gain,fxtype=='echo'?0:.5);
-    set(n.echo.gain,k.delay>0?.6:0);set(n.fb.gain,k.delay>0?.35:0);
+    set(n.echo.gain,k.delay>0?(fxtype=='dangdut'?.8:.6):0);set(n.fb.gain,k.delay>0?(fxtype=='dangdut'?.58:.35):0);
     set(n.dly.delayTime,Math.max(.01,k.delay/1000));
     set(n.out.gain,k.level/75);
     set(n.pfl.gain,t.pfl?1:0);
@@ -502,11 +513,34 @@ $('#s-close').onclick=()=>$('#set').close();
 function setFxPlug(n){C().fxplug=n;refresh();say(NAMES[sel]+': efek '+n);send({type:'fxplugin',ch:sel,name:n})}
 function onHost(m){
   if(m.type=='devices')setDevices(m.inputs,m.outputs);
-  if(m.type=='plugins')PLUGS=m.list;
+  if(m.type=='plugins'){PLUGS=m.list;restorePlugs()}
   if(m.type=='meters'){hostPk[0]=m.l;hostPk[1]=m.r}
   if(m.type=='say')say(m.text)
 }
-if(NATIVE){window.__JUCE__.backend.addEventListener('host',onHost);meterLoop();send({type:'ready'});send({type:'settings',ST});apply()}
+/* ---------- pulihkan pengaturan terakhir ---------- */
+let lastSrc={},plugsDone=false;
+(function restoreLast(){
+  try{
+    const d=JSON.parse(localStorage.getItem('voxmix-last-1'));
+    if(!d||d.v!==1||!d.S)return;
+    const merge=(t,o)=>{for(const k in o){if(!(k in t))continue;
+      if(t[k]&&typeof t[k]=='object'&&o[k]&&typeof o[k]=='object')merge(t[k],o[k]);
+      else if(t[k]===null||typeof t[k]==typeof o[k])t[k]=o[k]}};
+    merge(S,d.S);
+    if(IDS.includes(d.sel))sel=d.sel;
+    lastSrc=d.src||{};
+    if(lastSrc.music)autoCable=1;   /* hormati pilihan sumber musik terakhir */
+  }catch(e){}
+})();
+function restorePlugs(){
+  if(plugsDone||!PLUGS.length)return;plugsDone=true;
+  for(const id of IDS){const c=S.c[id];
+    if(c.plugin){if(PLUGS.includes(c.plugin))send({type:'plugin',ch:id,name:c.plugin});else c.plugin=null}
+    if(c.fxplug){if(PLUGS.includes(c.fxplug))send({type:'fxplugin',ch:id,name:c.fxplug});else c.fxplug=null}}
+  refresh();
+}
+if(NATIVE){window.__JUCE__.backend.addEventListener('host',onHost);meterLoop();send({type:'ready'});send({type:'settings',ST});apply();
+  for(const i of IDS){const t=lastSrc[i];if(t&&/^(mic|cable|demo|off)$/.test(t))useSource(i,t)}}
 button('bhelp','Setelan audio',890,15,65,59).onclick=()=>{scan(false);lat();$('#set').showModal()};
 button('bx','Hentikan suara',1165,23,41,43).onclick=()=>{IDS.forEach(i=>{release(i);if(/^(mic|cable)$/.test(src[i].type))src[i].type='demo'});if(ac)play(false)};
 refresh();
