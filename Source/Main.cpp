@@ -7,7 +7,7 @@ struct PluginWindow : DocumentWindow {
     PluginWindow(AudioProcessorEditor* e,const String& n,std::function<void()> onClose)
         : DocumentWindow(n,Colours::black,DocumentWindow::closeButton), cb(std::move(onClose)) {
         setUsingNativeTitleBar(true); setContentOwned(e,true); setVisible(true); centreWithSize(getWidth(),getHeight()); }
-    void closeButtonPressed() override { cb(); }
+    void closeButtonPressed() override { auto f = cb; MessageManager::callAsync(f); }   // tutup setelah event selesai, aman dari hapus diri sendiri
     std::function<void()> cb;
 };
 
@@ -156,7 +156,7 @@ private:
         }
         say("Plugin tidak ditemukan (pindai ulang)");
     }
-    void closeEditor(int i, bool fxSlot) { windows.removeIf([&](PluginWindow* w) { return w->getName() == key(i, fxSlot); }); }
+    void closeEditor(int i, bool fxSlot) { for (int k = windows.size(); --k >= 0;) if (windows[k]->getName() == key(i, fxSlot)) windows.remove(k); }
     static String key(int i, bool fxSlot) { return String(i) + (fxSlot ? "fx" : "tone"); }
     void openEditor(int i, bool fxSlot) {
         auto& slot = fxSlot ? engine.strips[i].fx : engine.strips[i].tone;

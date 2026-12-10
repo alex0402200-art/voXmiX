@@ -145,8 +145,8 @@ public:
             float gl=cur.masterL<=-60?0:Decibels::decibelsToGain(cur.masterL), gr=cur.masterR<=-60?0:Decibels::decibelsToGain(cur.masterR);
             mix.applyGain(0,0,n,gl); mix.applyGain(1,0,n,gr); mix.addFrom(0,0,pflBus,0,0,n); mix.addFrom(1,0,pflBus,1,0,n);
             for(int c=0;c<jmin(2,nOut);++c){ FloatVectorOperations::copy(out[c]+off,mix.getReadPointer(c),n); }
-            float pl=mix.getMagnitude(0,0,n), pr=mix.getMagnitude(1,0,n);
-            if(pl>peakL.load()) peakL=pl; if(pr>peakR.load()) peakR=pr;
+            float mL=mix.getMagnitude(0,0,n), mR=mix.getMagnitude(1,0,n);
+            if(mL>peakL.load()) peakL=mL; if(mR>peakR.load()) peakR=mR;
         }
     }
 private:
