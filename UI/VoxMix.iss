@@ -32,7 +32,7 @@ Name: "{autoprograms}\VoxMix"; Filename: "{app}\VoxMix.exe"
 Name: "{autodesktop}\VoxMix"; Filename: "{app}\VoxMix.exe"; Tasks: desktopicon
 
 [Tasks]
-Name: "desktopicon"; Description: "Buat ikon di Desktop"; Flags: unchecked
+Name: "desktopicon"; Description: "Buat ikon di Desktop"
 
 [Run]
 Filename: "{app}\VoxMix.exe"; Description: "Jalankan VoxMix"; Flags: nowait postinstall skipifsilent

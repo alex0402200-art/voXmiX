@@ -58,7 +58,7 @@ dialog#set .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 <li><b>PLAY</b>: putar / hentikan suara demo.</li>
 <li><b>Tombol CH ▼</b>: pilih Channel 1, 2, 3, atau Musik, lalu sumber suaranya. Pakai headphone untuk mikrofon.</li>
 <li><b>Tombol USB</b>: pilih sumber musik, termasuk YouTube.</li><li>SOLO hanya membunyikan channel itu. PFL mendengarkannya sebelum fader.</li>
-<li>Knob dan fader: geser ke atas/bawah. Klik ganda untuk reset.</li>
+<li>Knob dan fader: arahkan kursor lalu scroll 2 jari di touchpad (atau roda mouse), atau tekan panah atas/bawah. Bisa juga tekan lalu geser atas/bawah. Klik ganda untuk reset.</li>
 <li><b>EQ</b> (bawah): meratakan EQ. <b>X</b>: hentikan suara.</li>
 <li><b>+PG</b>: pilih plugin untuk channel itu (hijau = ada plugin aktif). Ikon gerigi: setelan audio. Talkback mengecilkan musik selama ditahan.</li>
 </ul><form method="dialog"><button>Tutup</button></form></dialog>
@@ -122,7 +122,9 @@ for(const [n,[label,min,max,def,step,fmt]] of Object.entries(KNOBS)){
     if(out){const changed=v!=def;out.textContent=changed?fmt(v):'';out.style.background=changed?'#0b0e0e':'transparent'}};
   const set=v=>{C().k[n]=+clamp(Math.round(v/step)*step,min,max).toFixed(2);render();apply();say(label+': '+fmt(C().k[n]))};
   drag(k,()=>toP(C().k[n]),q=>set(toV(q)),()=>180);
-  k.addEventListener('wheel',e=>{e.preventDefault();set(toV(toP(C().k[n])+(e.deltaY<0?.02:-.02)))},{passive:false});
+  let wa=null,wt=0;   /* scroll 2 jari / roda: diakumulasi supaya halus di touchpad */
+  k.addEventListener('wheel',e=>{e.preventDefault();const t=performance.now();if(t-wt>300||wa==null)wa=toP(C().k[n]);wt=t;wa=clamp(wa-e.deltaY*(e.deltaMode?33:1)/2500,0,1);set(toV(wa))},{passive:false});
+  k.addEventListener('pointerenter',()=>k.focus({preventScroll:true}));   /* arahkan kursor = panah atas/bawah langsung bisa */
   k.addEventListener('keydown',e=>{const d={ArrowUp:1,ArrowRight:1,ArrowDown:-1,ArrowLeft:-1}[e.key];if(d){e.preventDefault();set(C().k[n]+d*step)}});
   k.addEventListener('dblclick',()=>set(def));
   draw.push(render);
@@ -140,7 +142,9 @@ for(const [n,label] of Object.entries(FADERS)){
   const set=v=>{const key=fkey(n);v=S.f[key]=Math.round(clamp(v,-60,10)*2)/2;draw.forEach(d=>d());apply();say((n=='ch'?NAMES[sel]:label)+': '+(v<=-60?'-∞':sign(v))+' dB')};
   const scale=()=>M.getBoundingClientRect().height/H;
   drag(f,()=>-toY(S.f[fkey(n)]),q=>set(toDb(-q)),scale);
-  f.addEventListener('wheel',e=>{e.preventDefault();set(S.f[fkey(n)]+(e.deltaY<0?1:-1))},{passive:false});
+  let wa=null,wt=0;
+  f.addEventListener('wheel',e=>{e.preventDefault();const t=performance.now();if(t-wt>300||wa==null)wa=S.f[fkey(n)];wt=t;wa=clamp(wa-e.deltaY*(e.deltaMode?33:1)/50,-60,10);set(wa)},{passive:false});
+  f.addEventListener('pointerenter',()=>f.focus({preventScroll:true}));
   f.addEventListener('keydown',e=>{const d={ArrowUp:1,ArrowDown:-1}[e.key];if(d){e.preventDefault();set(S.f[fkey(n)]+d)}});
   f.addEventListener('dblclick',()=>set(0));
   draw.push(render);
