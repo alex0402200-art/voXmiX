@@ -1,0 +1,212 @@
+#include "Engine.h"
+#include <juce_gui_extra/juce_gui_extra.h>
+#include <BinaryData.h>
+
+//==============================================================================
+struct PluginWindow : DocumentWindow {
+    PluginWindow(AudioProcessorEditor* e,const String& n,std::function<void()> onClose)
+        : DocumentWindow(n,Colours::black,DocumentWindow::closeButton), cb(std::move(onClose)) {
+        setUsingNativeTitleBar(true); setContentOwned(e,true); setVisible(true); centreWithSize(getWidth(),getHeight()); }
+    void closeButtonPressed() override { cb(); }
+    std::function<void()> cb;
+};
+
+//==============================================================================
+class MainComponent : public Component, private Timer, private Thread {
+public:
+    MainComponent() : Thread("PluginScan"),
+        web(WebBrowserComponent::Options{}
+            .withBackend(WebBrowserComponent::Options::Backend::webview2)
+            .withWinWebView2Options(WebBrowserComponent::Options::WinWebView2{}
+                .withUserDataFolder(File::getSpecialLocation(File::tempDirectory).getChildFile("VoxMixWebView")))
+            .withNativeIntegrationEnabled()
+            .withResourceProvider([](const String& url) -> std::optional<WebBrowserComponent::Resource> {
+                if (url == "/" || url == "/index.html") {
+                    auto* d = reinterpret_cast<const std::byte*>(BinaryData::voXmiX_mixer_html);
+                    return WebBrowserComponent::Resource{ std::vector<std::byte>(d, d + BinaryData::voXmiX_mixer_htmlSize), String("text/html") };
+                }
+                return std::nullopt; })
+            .withEventListener("msg", [this](var v) { onMsg(v); }))
+    {
+        addAndMakeVisible(web);
+        web.goToURL(WebBrowserComponent::getResourceProviderRoot());
+        pluginFmt.addDefaultFormats();
+        setSize(720, 758);
+        mainMgr.initialise(2, 2, nullptr, true);
+        mainMgr.addAudioCallback(&engine);
+        cableMgr.initialise(2, 0, nullptr, true);
+        cableMgr.addAudioCallback(&engine.tap);
+        startTimerHz(30);
+    }
+    ~MainComponent() override {
+        stopThread(5000); stopTimer(); windows.clear();
+        cableMgr.removeAudioCallback(&engine.tap); mainMgr.removeAudioCallback(&engine);
+        for (auto& s : engine.strips) { s.tone.set(nullptr, 48000, 512); s.fx.set(nullptr, 48000, 512); }
+    }
+    void resized() override { web.setBounds(getLocalBounds()); }
+
+private:
+    void emit(const DynamicObject::Ptr& o) { web.emitEventIfBrowserIsVisible("host", var(o.get())); }
+    void say(const String& t) { auto* o = new DynamicObject(); o->setProperty("type", "say"); o->setProperty("text", t); emit(o); }
+
+    static int chIndex(const var& v) { auto s = v.toString(); return s == "music" ? 3 : jlimit(0, 2, s.getIntValue() - 1); }
+
+    void onMsg(const var& v) {
+        auto t = v["type"].toString();
+        if (t == "state")            applyState(v);
+        else if (t == "play")        engine.setPlaying((bool) v["on"]);
+        else if (t == "source")      setSource(chIndex(v["ch"]), v["kind"].toString());
+        else if (t == "settings")    applySettings(v["ST"]);
+        else if (t == "getDevices")  sendDevices();
+        else if (t == "ready")       { sendDevices(); if (!isThreadRunning() && plugins.isEmpty()) startThread(); else sendPlugins(); }
+        else if (t == "scanPlugins") { if (!isThreadRunning()) startThread(); }
+        else if (t == "plugin")      loadPlugin(chIndex(v["ch"]), false, v["name"].toString());
+        else if (t == "fxplugin")    loadPlugin(chIndex(v["ch"]), true,  v["name"].toString());
+        else if (t == "openPlugin")  openEditor(chIndex(v["ch"]), v["slot"].toString() == "fx");
+    }
+
+    // ---- state dari UI -> engine
+    void applyState(const var& v) {
+        static const char* ids[] = { "1", "2", "3", "music" };
+        auto c = v["S"]["c"]; auto f = v["S"]["f"]; MixParams m;
+        for (int i = 0; i < 4; ++i) {
+            auto s = c[ids[i]]; auto k = s["k"]; auto tg = s["t"]; auto& p = m.s[i];
+            p.gain = (float)(double) k["gain"]; p.pan = (float)(double) k["pan"]; p.high = (float)(double) k["high"];
+            p.mid = (float)(double) k["mid"]; p.low = (float)(double) k["low"]; p.comp = (float)(double) k["comp"];
+            p.gate = (float)(double) k["gate"]; p.rtime = (float)(double) k["rtime"]; p.delay = (float)(double) k["delay"];
+            p.fxmix = (float)(double) k["fxmix"]; p.level = (float)(double) k["level"]; p.fader = (float)(double) f[ids[i]];
+            p.pad = (bool) tg["pad"]; p.mute = (bool) tg["mute"]; p.solo = (bool) tg["solo"]; p.pfl = (bool) tg["pfl"];
+            p.chon = (bool) tg["chon"]; p.eqon = (bool) tg["eqon"]; p.compon = (bool) tg["compon"]; p.gateon = (bool) tg["gateon"];
+            p.fxon = (bool) tg["fxon"]; p.hpf = (bool) tg["hpf"];
+            auto ft = s["fxtype"].toString(); p.fxtype = ft == "room" ? 1 : ft == "echo" ? 2 : 0;
+        }
+        m.masterL = (float)(double) f["masterL"]; m.masterR = (float)(double) f["masterR"]; m.talking = (bool) v["talking"];
+        engine.setParams(m);
+    }
+
+    void setSource(int i, const String& kind) {
+        if (kind == "file") {
+            chooser = std::make_unique<FileChooser>("Pilih file audio", File(), "*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.aiff");
+            chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+                [this, i](const FileChooser& fc) { auto f = fc.getResult(); if (f.existsAsFile()) { engine.setFile(i, f); say("File: " + f.getFileName()); } });
+            return;
+        }
+        engine.strips[i].src = kind == "mic" ? Strip::Mic : kind == "cable" ? Strip::Cable : kind == "demo" ? Strip::Demo : Strip::Off;
+    }
+
+    // ---- perangkat audio
+    void sendDevices() {
+        auto* o = new DynamicObject(); o->setProperty("type", "devices");
+        Array<var> in, out;
+        if (auto* ty = mainMgr.getCurrentDeviceTypeObject()) {
+            for (auto& n : ty->getDeviceNames(true))  in.add(n);
+            for (auto& n : ty->getDeviceNames(false)) out.add(n);
+        }
+        o->setProperty("inputs", in); o->setProperty("outputs", out); emit(o);
+    }
+    void applySettings(const var& st) {
+        if (!st.isObject()) return;
+        auto inV = st["inV"].toString(), inM = st["inM"].toString(), out = st["out"].toString();
+        if (auto* ty = mainMgr.getCurrentDeviceTypeObject()) {   // kosong = pakai default Windows
+            if (inV.isEmpty()) inV = ty->getDeviceNames(true)[ty->getDefaultDeviceIndex(true)];
+            if (out.isEmpty()) out = ty->getDeviceNames(false)[ty->getDefaultDeviceIndex(false)];
+        }
+        int bs = (int) st.getProperty("lat", 2); static const int sizes[] = { 64, 128, 256, 512, 1024 };
+        auto setup = mainMgr.getAudioDeviceSetup();
+        setup.inputDeviceName = inV; setup.outputDeviceName = out; setup.bufferSize = sizes[jlimit(0, 4, bs)];
+        setup.useDefaultInputChannels = true; setup.useDefaultOutputChannels = true;
+        if (setup.inputDeviceName != lastIn || setup.outputDeviceName != lastOut || setup.bufferSize != lastBuf) {
+            auto err = mainMgr.setAudioDeviceSetup(setup, true);
+            if (err.isNotEmpty()) say("Perangkat: " + err);
+            lastIn = inV; lastOut = out; lastBuf = setup.bufferSize;
+        }
+        if (inM != lastCable) {
+            auto cs = cableMgr.getAudioDeviceSetup(); cs.inputDeviceName = inM; cs.outputDeviceName = {};
+            cs.useDefaultInputChannels = true; cs.useDefaultOutputChannels = false;
+            auto err = cableMgr.setAudioDeviceSetup(cs, true); if (err.isNotEmpty()) say("VB-Cable: " + err);
+            lastCable = inM;
+        }
+    }
+
+    // ---- plugin VST3
+    void run() override {   // thread: pindai plugin
+        KnownPluginList list;
+        for (auto* f : pluginFmt.getFormats()) {
+            PluginDirectoryScanner sc(list, *f, f->getDefaultLocationsToSearch(), true, File());
+            String n; while (!threadShouldExit() && sc.scanNextFile(true, n)) {}
+        }
+        auto types = list.getTypes();
+        MessageManager::callAsync([this, types] { plugins = types; sendPlugins(); });
+    }
+    void sendPlugins() {
+        auto* o = new DynamicObject(); o->setProperty("type", "plugins"); Array<var> l;
+        for (auto& d : plugins) l.add(d.name);
+        o->setProperty("list", l); emit(o);
+    }
+    void loadPlugin(int i, bool fxSlot, const String& name) {
+        auto& slot = fxSlot ? engine.strips[i].fx : engine.strips[i].tone;
+        closeEditor(i, fxSlot);
+        if (name.isEmpty() || name == "null") { slot.set(nullptr, engine.sr, engine.maxBlock); return; }
+        for (auto& d : plugins) if (d.name == name) {
+            pluginFmt.createPluginInstanceAsync(d, engine.sr, engine.maxBlock,
+                [this, &slot, name](std::unique_ptr<AudioPluginInstance> p, const String& err) {
+                    if (p) { slot.set(std::move(p), engine.sr, engine.maxBlock); say("Plugin siap: " + name); }
+                    else   say("Plugin gagal: " + err); });
+            return;
+        }
+        say("Plugin tidak ditemukan (pindai ulang)");
+    }
+    void closeEditor(int i, bool fxSlot) { windows.removeIf([&](PluginWindow* w) { return w->getName() == key(i, fxSlot); }); }
+    static String key(int i, bool fxSlot) { return String(i) + (fxSlot ? "fx" : "tone"); }
+    void openEditor(int i, bool fxSlot) {
+        auto& slot = fxSlot ? engine.strips[i].fx : engine.strips[i].tone;
+        if (!slot.p || !slot.p->hasEditor()) return say("Plugin ini tidak punya jendela");
+        closeEditor(i, fxSlot);
+        auto* w = new PluginWindow(slot.p->createEditorIfNeeded(), key(i, fxSlot), [this, i, fxSlot] { closeEditor(i, fxSlot); });
+        w->setName(key(i, fxSlot)); windows.add(w);
+    }
+
+    // ---- meter ke UI
+    void timerCallback() override {
+        if (++tick % 60 == 0)   // tiap ~2 detik cek perangkat yang dicolok/dicabut
+            if (auto* ty = mainMgr.getCurrentDeviceTypeObject()) {
+                ty->scanForDevices();
+                auto sig = ty->getDeviceNames(true).joinIntoString("|") + "#" + ty->getDeviceNames(false).joinIntoString("|");
+                if (sig != lastSig) { lastSig = sig; sendDevices(); }
+            }
+        auto* o = new DynamicObject(); o->setProperty("type", "meters");
+        o->setProperty("l", Decibels::gainToDecibels(engine.peakL.exchange(0), -99.f));
+        o->setProperty("r", Decibels::gainToDecibels(engine.peakR.exchange(0), -99.f)); emit(o);
+    }
+
+    Engine engine; AudioDeviceManager mainMgr, cableMgr; AudioPluginFormatManager pluginFmt;
+    Array<PluginDescription> plugins; OwnedArray<PluginWindow> windows; std::unique_ptr<FileChooser> chooser;
+    String lastIn, lastOut, lastCable; int lastBuf = 0;
+    String lastSig; int tick = 0;
+    WebBrowserComponent web;
+};
+
+//==============================================================================
+class VoxMixApp : public JUCEApplication {
+public:
+    const String getApplicationName() override { return "VoxMix"; }
+    const String getApplicationVersion() override { return "1.0.0"; }
+    void initialise(const String&) override { win = std::make_unique<Window>(); }
+    void shutdown() override { win.reset(); }
+private:
+    struct Window : DocumentWindow {
+        Window() : DocumentWindow("VoxMix", Colour(0xff101414), DocumentWindow::allButtons) {
+            setUsingNativeTitleBar(true); setContentOwned(new MainComponent(), true);
+            setResizable(true, true);
+            // ukuran awal menyesuaikan layar (area kerja, di luar taskbar), selalu muat
+            Rectangle<int> area(0, 0, 1280, 720);
+            if (auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay()) area = d->userArea;
+            int h = jmin(900, (int)(area.getHeight() * 0.92f));
+            int w = jmin((int)((h - 40) * 1222.0 / 1287.0) + 16, (int)(area.getWidth() * 0.92f));
+            setResizeLimits(400, 420, area.getWidth(), area.getHeight());
+            centreWithSize(w, h); setVisible(true); }
+        void closeButtonPressed() override { JUCEApplication::getInstance()->systemRequestedQuit(); }
+    };
+    std::unique_ptr<Window> win;
+};
+START_JUCE_APPLICATION(VoxMixApp)
