@@ -8,8 +8,10 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+      - name: Install WebView2 package
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.1901.177 -OutputDirectory webview2pkg
       - name: Configure
-        run: cmake -B build -A x64
+        run: cmake -B build -A x64 -DJUCE_WEBVIEW2_PACKAGE_LOCATION=${{ github.workspace }}/webview2pkg
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Upload exe
