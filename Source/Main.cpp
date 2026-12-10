@@ -12,13 +12,19 @@ struct PluginWindow : DocumentWindow {
 };
 
 //==============================================================================
+// Folder data permanen: %APPDATA%\\VoxMix (tidak terhapus saat update/uninstall)
+static File dataDir() {
+    auto d = File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile("VoxMix");
+    d.createDirectory(); return d;
+}
+
 class MainComponent : public Component, private Timer, private Thread {
 public:
     MainComponent() : Thread("PluginScan"),
         web(WebBrowserComponent::Options{}
             .withBackend(WebBrowserComponent::Options::Backend::webview2)
             .withWinWebView2Options(WebBrowserComponent::Options::WinWebView2{}
-                .withUserDataFolder(File::getSpecialLocation(File::tempDirectory).getChildFile("VoxMixWebView")))
+                .withUserDataFolder(dataDir().getChildFile("WebView")))
             .withNativeIntegrationEnabled()
             .withResourceProvider([](const String& url) -> std::optional<WebBrowserComponent::Resource> {
                 if (url == "/" || url == "/index.html") {
@@ -31,6 +37,7 @@ public:
         addAndMakeVisible(web);
         web.goToURL(WebBrowserComponent::getResourceProviderRoot());
         pluginFmt.addDefaultFormats();
+        savedPlugins = parseXML(dataDir().getChildFile("plugins.xml"));
         setSize(720, 758);
         mainMgr.initialise(2, 2, nullptr, true);
         mainMgr.addAudioCallback(&engine);
@@ -39,7 +46,7 @@ public:
         startTimerHz(30);
     }
     ~MainComponent() override {
-        stopThread(5000); stopTimer(); windows.clear();
+        stopThread(5000); stopTimer(); savePluginStates(); windows.clear();
         cableMgr.removeAudioCallback(&engine.tap); mainMgr.removeAudioCallback(&engine);
         for (auto& s : engine.strips) { s.tone.set(nullptr, 48000, 512); s.fx.set(nullptr, 48000, 512); }
     }
@@ -78,7 +85,7 @@ private:
             p.pad = (bool) tg["pad"]; p.mute = (bool) tg["mute"]; p.solo = (bool) tg["solo"]; p.pfl = (bool) tg["pfl"];
             p.chon = (bool) tg["chon"]; p.eqon = (bool) tg["eqon"]; p.compon = (bool) tg["compon"]; p.gateon = (bool) tg["gateon"];
             p.fxon = (bool) tg["fxon"]; p.hpf = (bool) tg["hpf"];
-            auto ft = s["fxtype"].toString(); p.fxtype = ft == "room" ? 1 : ft == "echo" ? 2 : 0;
+            auto ft = s["fxtype"].toString(); p.fxtype = ft == "room" ? 1 : ft == "echo" ? 2 : ft == "dangdut" ? 3 : 0;
         }
         m.masterL = (float)(double) f["masterL"]; m.masterR = (float)(double) f["masterR"]; m.talking = (bool) v["talking"];
         engine.setParams(m);
@@ -146,16 +153,52 @@ private:
     void loadPlugin(int i, bool fxSlot, const String& name) {
         auto& slot = fxSlot ? engine.strips[i].fx : engine.strips[i].tone;
         closeEditor(i, fxSlot);
-        if (name.isEmpty() || name == "null") { slot.set(nullptr, engine.sr, engine.maxBlock); return; }
+        if (name.isEmpty() || name == "null") { forgetState(key(i, fxSlot)); slotNames.set(key(i, fxSlot), {}); slot.set(nullptr, engine.sr, engine.maxBlock); return; }
         for (auto& d : plugins) if (d.name == name) {
+            const String k = key(i, fxSlot);
             pluginFmt.createPluginInstanceAsync(d, engine.sr, engine.maxBlock,
-                [this, &slot, name](std::unique_ptr<AudioPluginInstance> p, const String& err) {
-                    if (p) { slot.set(std::move(p), engine.sr, engine.maxBlock); say("Plugin siap: " + name); }
+                [this, &slot, name, k](std::unique_ptr<AudioPluginInstance> p, const String& err) {
+                    if (p) { restoreState(*p, k, name); slotNames.set(k, name); slot.set(std::move(p), engine.sr, engine.maxBlock); say("Plugin siap: " + name); }
                     else   say("Plugin gagal: " + err); });
             return;
         }
         say("Plugin tidak ditemukan (pindai ulang)");
     }
+    // ---- simpan / pulihkan pengaturan di dalam plugin (knob plugin, preset, dll)
+    void savePluginStates() {
+        XmlElement root("PLUGINS"); StringArray live;
+        for (int i = 0; i < 4; ++i)
+            for (int f = 0; f < 2; ++f) {
+                auto& slot = f ? engine.strips[i].fx : engine.strips[i].tone;
+                if (!slot.p) continue;
+                MemoryBlock mb; slot.p->getStateInformation(mb);
+                auto* e = root.createNewChildElement("SLOT");
+                e->setAttribute("key", key(i, f != 0)); e->setAttribute("name", slotNames.getValue(key(i, f != 0), slot.p->getName()));
+                e->setAttribute("data", mb.toBase64Encoding());
+                live.add(key(i, f != 0));
+            }
+        if (savedPlugins)   // simpan juga yang belum sempat dimuat (agar tidak hilang)
+            for (auto* e : savedPlugins->getChildIterator())
+                if (!live.contains(e->getStringAttribute("key"))) root.addChildElement(new XmlElement(*e));
+        root.writeTo(dataDir().getChildFile("plugins.xml"));
+    }
+    void restoreState(AudioPluginInstance& p, const String& k, const String& name) {
+        if (!savedPlugins) return;
+        for (auto* e : savedPlugins->getChildWithTagNameIterator("SLOT"))
+            if (e->getStringAttribute("key") == k && e->getStringAttribute("name") == name) {
+                MemoryBlock mb;
+                if (mb.fromBase64Encoding(e->getStringAttribute("data"))) p.setStateInformation(mb.getData(), (int) mb.getSize());
+                savedPlugins->removeChildElement(e, true);
+                return;
+            }
+        forgetState(k);   // plugin lain di slot ini: buang state lama
+    }
+    void forgetState(const String& k) {
+        if (!savedPlugins) return;
+        for (auto* e : savedPlugins->getChildWithTagNameIterator("SLOT"))
+            if (e->getStringAttribute("key") == k) { savedPlugins->removeChildElement(e, true); return; }
+    }
+
     void closeEditor(int i, bool fxSlot) { for (int k = windows.size(); --k >= 0;) if (windows[k]->getName() == key(i, fxSlot)) windows.remove(k); }
     static String key(int i, bool fxSlot) { return String(i) + (fxSlot ? "fx" : "tone"); }
     void openEditor(int i, bool fxSlot) {
@@ -174,6 +217,7 @@ private:
                 auto sig = ty->getDeviceNames(true).joinIntoString("|") + "#" + ty->getDeviceNames(false).joinIntoString("|");
                 if (sig != lastSig) { lastSig = sig; sendDevices(); }
             }
+        if (tick % 300 == 0) savePluginStates();
         auto* o = new DynamicObject(); o->setProperty("type", "meters");
         o->setProperty("l", Decibels::gainToDecibels(engine.peakL.exchange(0), -99.f));
         o->setProperty("r", Decibels::gainToDecibels(engine.peakR.exchange(0), -99.f)); emit(o);
@@ -182,7 +226,7 @@ private:
     Engine engine; AudioDeviceManager mainMgr, cableMgr; AudioPluginFormatManager pluginFmt;
     Array<PluginDescription> plugins; OwnedArray<PluginWindow> windows; std::unique_ptr<FileChooser> chooser;
     String lastIn, lastOut, lastCable; int lastBuf = 0;
-    String lastSig; int tick = 0;
+    String lastSig; int tick = 0; std::unique_ptr<XmlElement> savedPlugins; StringPairArray slotNames;
     WebBrowserComponent web;
 };
 
@@ -204,8 +248,13 @@ private:
             int h = jmin(900, (int)(area.getHeight() * 0.92f));
             int w = jmin((int)((h - 40) * 1222.0 / 1287.0) + 16, (int)(area.getWidth() * 0.92f));
             setResizeLimits(400, 420, area.getWidth(), area.getHeight());
-            centreWithSize(w, h); setVisible(true); }
-        void closeButtonPressed() override { JUCEApplication::getInstance()->systemRequestedQuit(); }
+            centreWithSize(w, h);
+            auto wf = dataDir().getChildFile("window.txt");
+            if (wf.existsAsFile()) restoreWindowStateFromString(wf.loadFileAsString().trim());
+            setVisible(true); }
+        void closeButtonPressed() override {
+            dataDir().getChildFile("window.txt").replaceWithText(getWindowStateAsString());
+            JUCEApplication::getInstance()->systemRequestedQuit(); }
     };
     std::unique_ptr<Window> win;
 };

@@ -58,7 +58,7 @@ struct Strip {
     using Filt = dsp::ProcessorDuplicator<dsp::IIR::Filter<float>,dsp::IIR::Coefficients<float>>;
     Filt hp,lo,mi,hi; float cl=999,cm=999,ch=999;
     dsp::Compressor<float> comp; Reverb rev; dsp::DelayLine<float> dly{96000};
-    float gateG=1,gateEnv=0; double sr=48000; float phase=0;
+    float gateG=1,gateEnv=0; double sr=48000; float phase=0; float dlp[2]={0,0};
 
     void prepare(double s,int bs){
         sr=s; dsp::ProcessSpec sp{s,(uint32)bs,2};
@@ -88,6 +88,17 @@ struct Strip {
             if(fx.p){ for(int c=0;c<2;++c) dry.copyFrom(c,0,b,c,0,n); if(fx.process(b)) for(int c=0;c<2;++c){ b.applyGain(c,0,n,m); b.addFrom(c,0,dry,c,0,n,1.f-m);} }
             else if(p.fxtype==2){ float d=jlimit(1.f,90000.f,p.delay*(float)sr/1000.f); dly.setDelay(d);
                 for(int i=0;i<n;++i) for(int c=0;c<2;++c){ float x=b.getSample(c,i), w=dly.popSample(c,d); dly.pushSample(c,x+w*0.4f); b.setSample(c,i,x+w*m*0.6f); } }
+            else if(p.fxtype==3){   // Reverb + Delay: tebal, 'nyes', ulangan beberapa tap lalu hilang
+                float d=jlimit(1.f,90000.f,p.delay*(float)sr/1000.f); dly.setDelay(d);
+                const float fb=0.58f, damp=0.4f;   // fb = sisa tiap ulangan; damp = tiap ulangan makin redup
+                for(int i=0;i<n;++i) for(int c=0;c<2;++c){
+                    float x=b.getSample(c,i), w=dly.popSample(c,d);
+                    dlp[c]+=damp*(w-dlp[c]);
+                    dly.pushSample(c,x+dlp[c]*fb);
+                    b.setSample(c,i,x+w*m*0.85f); }
+                Reverb::Parameters rp; rp.roomSize=jlimit(0.f,1.f,p.rtime/6.f); rp.damping=0.4f; rp.wetLevel=m*0.4f; rp.dryLevel=1.f; rp.width=1.f;
+                rev.setParameters(rp); rev.processStereo(L,R,n);   // reverb juga menutupi ulangan delay -> tebal
+            }
             else { Reverb::Parameters rp; rp.roomSize=jlimit(0.f,1.f,p.rtime/6.f*(p.fxtype==1?0.6f:1.f)); rp.damping=0.5f; rp.wetLevel=m*0.33f; rp.dryLevel=1.f; rp.width=1.f; rev.setParameters(rp); rev.processStereo(L,R,n); }
         }
         b.applyGain(p.level/75.f);
