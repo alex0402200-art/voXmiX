@@ -1,6 +1,6 @@
 ; Installer VoxMix (Inno Setup 6). Dibuild otomatis oleh GitHub Actions.
 #define MyAppName "VoxMix"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 
 [Setup]
 ; AppId jangan diubah: ID tetap = install ulang menimpa versi lama (update), bukan dobel

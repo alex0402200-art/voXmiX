@@ -57,11 +57,18 @@ dialog#set .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 <input type="file" id="file" accept="audio/*" hidden>
 <dialog id="help"><h3>Cara pakai</h3><ul>
 <li><b>PLAY</b>: putar / hentikan suara demo.</li>
-<li><b>Tombol CH ▼</b>: pilih Channel 1, 2, 3, atau Musik, lalu sumber suaranya. Pakai headphone untuk mikrofon.</li>
-<li><b>Tombol USB</b>: pilih sumber musik, termasuk YouTube.</li><li>SOLO hanya membunyikan channel itu. PFL mendengarkannya sebelum fader.</li>
+<li><b>Tombol CH ▼</b>: pilih Channel 1 (mikrofon) atau Musik (VB-Cable). Pakai headphone untuk mikrofon.</li>
+<li><b>Tombol USB</b>: pilih file audio, atau buka YouTube.</li><li>SOLO hanya membunyikan channel itu. PFL mendengarkannya sebelum fader.</li>
 <li>Knob dan fader: arahkan kursor lalu scroll 2 jari di touchpad (atau roda mouse), atau tekan panah atas/bawah. Bisa juga tekan lalu geser atas/bawah. Klik ganda untuk reset.</li>
 <li><b>EQ</b> (bawah): meratakan EQ. <b>X</b>: hentikan suara.</li>
 <li><b>+PG</b>: pilih plugin untuk channel itu (hijau = ada plugin aktif). Ikon gerigi: setelan audio. Talkback mengecilkan musik selama ditahan.</li>
+</ul>
+<h3 style="margin-top:14px">Tentang</h3>
+<ul style="list-style:none;padding-left:0">
+<li><b>Nama app</b>: VoxMix</li>
+<li><b>Versi</b>: 1.0.1</li>
+<li><b>By</b>: kotoko (iqbaludin)</li>
+<li><b>Contact</b>: udinikbal661@gmail.com</li>
 </ul><form method="dialog"><button>Tutup</button></form></dialog>
 <dialog id="set"><h3>Setelan audio</h3>
 <label>Input vokal (mikrofon)</label><select id="s-in"></select>
@@ -88,10 +95,10 @@ const KNOBS={
  level:['Level',0,100,75,1,v=>v+'%']};
 /* printed value line under a knob: [centre x, centre y] */
 const VAL={high:[366,301],mid:[518,301],low:[670,301],comp:[367,545],gate:[521,545],rtime:[369,853],delay:[522,853],fxmix:[671,853]};
-const IDS=['1','2','3','music'],NAMES={1:'Channel 1',2:'Channel 2',3:'Channel 3',music:'Musik'};
+const IDS=['1','2','3','music'],MENU=['1','music'],NAMES={1:'Channel 1',2:'Channel 2',3:'Channel 3',music:'Musik'};
 const FADERS={ch:'Fader channel',music:'Musik',masterL:'Master L',masterR:'Master R'};
 const TOGGLES={pad:false,mute:false,solo:false,pfl:false,chon:true,eqon:true,compon:false,gateon:false,fxon:true,hpf:false};
-const strip=id=>({k:Object.fromEntries(Object.entries(KNOBS).map(([n,d])=>[n,d[3]])),t:{...TOGGLES,fxon:id!='music'},fxtype:'hall',preset:'default',plugin:null,fxplug:null});
+const strip=id=>({k:Object.fromEntries(Object.entries(KNOBS).map(([n,d])=>[n,d[3]])),t:{...TOGGLES,fxon:id!='music',chon:id=='1'||id=='music'},fxtype:'hall',preset:'default',plugin:null,fxplug:null});
 const defaults=()=>({c:Object.fromEntries(IDS.map(i=>[i,strip(i)])),f:{1:0,2:0,3:0,music:0,masterL:0,masterR:0}});
 let S=defaults(),sel='1',talking=false;
 const C=()=>S.c[sel], fkey=n=>n=='ch'?sel:n;
@@ -228,6 +235,7 @@ let saveT;
 const saveLast=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{
   localStorage.setItem('voxmix-last-1',JSON.stringify({v:1,S,sel,src:Object.fromEntries(IDS.map(i=>[i,src[i].type]))}))}catch(e){}},300)};
 function apply(){
+  S.c['2'].t.chon=false;S.c['3'].t.chon=false;   /* channel 2 & 3 dimatikan */
   saveLast();
   if(NATIVE)send({type:'state',S,talking});
   if(!N||NATIVE)return;
@@ -273,7 +281,7 @@ function meterLoop(){
 }
 
 /* ---------- sources: each channel has its own ---------- */
-const src=Object.fromEntries(IDS.map(i=>[i,{type:'demo'}]));
+const src=Object.fromEntries(IDS.map(i=>[i,{type:i=='1'?'mic':(i=='2'||i=='3')?'off':'demo'}]));
 let demoT,step=0,next=0,fileFor='1';
 function tone(dest,t,freq,dur,type,vol){
   const o=ac.createOscillator(),e=ac.createGain();o.type=type;o.frequency.value=freq;
@@ -399,23 +407,15 @@ function openPop(btn,rows){
 function closePop(){pop.hidden=true;if(anchor)anchor.setAttribute('aria-expanded',false);anchor=null}
 function popButton(btn,rows){btn.setAttribute('aria-haspopup','menu');btn.onclick=()=>anchor==btn?closePop():openPop(btn,rows())}
 popButton(chbtn,()=>[
-  ...IDS.map(id=>[NAMES[id],id==sel,()=>{sel=id;refresh();say(NAMES[id])}]),
-  '-','Sumber suara',
-  ...[['demo','Suara demo'],['file','File audio…'],['mic','Mikrofon'],...(sel=='music'?[['cable','VB-Cable (audio Windows)']]:[]),['off','Mati']].map(([t,text])=>[text,src[sel].type==t,()=>useSource(sel,t)])]);
+  ...MENU.map(id=>[NAMES[id],id==sel,()=>{sel=id;refresh();say(NAMES[id])}])]);
 function selectRows(sel_){return [...sel_.options].map(o=>[o.text,o.value==sel_.value,()=>{sel_.value=o.value;sel_.dispatchEvent(new Event('change'))}])}
 for(const [id,label,x,y,w,h] of [['preset','Preset',971,15,131,59],['fxtype','Jenis efek',310,642,267,48]]){
   const s=$('#'+id);s.tabIndex=-1;s.setAttribute('aria-hidden',true);
   popButton(button('btn-'+id,label,x,y,w,h),()=>id=='fxtype'?[...selectRows(s).map(r=>[r[0],r[1]&&!C().fxplug,r[2]]),'-','Plugin efek',...PLUGS.map(n=>[n,C().fxplug==n,()=>setFxPlug(n)]),...(C().fxplug?[['Buka jendela plugin',false,()=>send({type:'openPlugin',ch:sel,slot:'fx'})]]:[])]:selectRows(s));
 }
 popButton(button('busb','USB: sumber musik',895,1171,97,59),()=>[
-  'Sumber musik',
-  ['File dari perangkat / USB…',src.music.type=='file',()=>useSource('music','file')],
-  ['VB-Cable (audio Windows)',src.music.type=='cable',()=>useSource('music','cable')],
-  ['Musik demo',src.music.type=='demo',()=>useSource('music','demo')],
-  ['Matikan musik',src.music.type=='off',()=>useSource('music','off')],
-  '-','YouTube',
-  ['Buka YouTube ↗',false,()=>window.open('https://www.youtube.com','_blank','noopener')],
-  ['Masukkan suara tab ke mixer',src.music.type=='tab',captureTab]]);
+  ['Pilih audio…',src.music.type=='file',()=>useSource('music','file')],
+  ['Buka YouTube ↗',false,()=>window.open('https://www.youtube.com','_blank','noopener')]]);
 document.addEventListener('pointerdown',e=>{if(anchor&&!pop.contains(e.target)&&e.target!=anchor)closePop()},true);
 document.addEventListener('keydown',e=>{if(e.key=='Escape')closePop()});
 
@@ -464,8 +464,8 @@ draw.push(()=>{const on=!!C().plugin;pg.classList.toggle('on',on);pg.setAttribut
 const warn=()=>{const o=$('#s-out').selectedOptions[0];$('#s-warn').textContent=o&&/cable input/i.test(o.text)?'Awas: output ke CABLE Input membuat suara berputar (feedback).':''};
 const lat=()=>{const [n,t]=LAT[ST.lat];$('#s-lat').value=ST.lat;$('#s-latv').textContent=t;$('#s-latn').textContent='Buffer '+n+' sampel ≈ '+(n/48).toFixed(1)+' ms'+(ac?' · terukur: '+Math.round((ac.baseLatency+(ac.outputLatency||0))*1000)+' ms':'')};
 /* pilihan tetap: Mic/Speaker bawaan, Jack 3.5, USB 1, USB 2, Bluetooth. Yang tidak terhubung tidak bisa diklik */
-const SLOTS={in:[['int','Mic bawaan'],['jack','Jack 3.5'],['usb1','USB 1'],['usb2','USB 2'],['bt','Bluetooth']],
-  out:[['int','Bawaan laptop (speaker / jack 3.5)'],['usb1','USB 1'],['usb2','USB 2'],['bt','Bluetooth']]};
+const SLOTS_ALL=[['usb1','USB 1'],['usb2','USB 2'],['jack','Jack 3.5'],['bt','Bluetooth']];
+const SLOTS={in:SLOTS_ALL,out:SLOTS_ALL};
 const esc=t=>String(t).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
 const kindOf=(n,io)=>/bluetooth|hands-?free|ag audio|a2dp|airpods|buds|\bbt\b/i.test(n)?'bt':/usb/i.test(n)?'usb':
   io=='in'?(/array|internal|built-?in|digital mic|dmic/i.test(n)?'int':/realtek|line|headset|mic in|front|rear|jack|aux/i.test(n)?'jack':'usb')
@@ -473,13 +473,13 @@ const kindOf=(n,io)=>/bluetooth|hands-?free|ag audio|a2dp|airpods|buds|\bbt\b/i.
 /* perangkat yang tidak cocok slot manapun tetap muncul di grup "Lainnya", jadi tidak ada yang hilang */
 function slotMap(list,io){const m={},u=[],rest=[];
   for(const n of [...list].sort((x,y)=>/realtek/i.test(y)-/realtek/i.test(x))){
-    if(/cable|virtual|vb-audio/i.test(n))continue;const k=kindOf(n,io);
+    if(/cable|virtual|vb-audio/i.test(n))continue;let k=kindOf(n,io);if(k=='int')k='jack';
     if(k=='usb')u.push(n);else if(!m[k])m[k]=n;else rest.push(n)}
   m.usb1=u[0];m.usb2=u[1];rest.push(...u.slice(2));return {m,rest}}
 function fillSlots(id,io,list,key){
   const e=$(id),{m,rest}=slotMap(list,io);
-  e.innerHTML='<option value="">Otomatis (default sistem)</option>'+SLOTS[io].map(([k,t])=>m[k]?'<option value="'+esc(m[k])+'">'+t+' — '+esc(m[k])+'</option>':'<option disabled>'+t+' — tidak terhubung</option>').join('')+rest.map(n=>'<option value="'+esc(n)+'">Lainnya — '+esc(n)+'</option>').join('');
-  if(ST[key]&&![...Object.values(m),...rest].includes(ST[key])){say('Perangkat terlepas, pindah ke default');ST[key]=''}
+  e.innerHTML='<option value="">Otomatis</option>'+SLOTS[io].map(([k,t])=>m[k]?'<option value="'+esc(m[k])+'">'+t+' — '+esc(m[k])+'</option>':'<option disabled>'+t+' — tidak terhubung</option>').join('');
+  if(ST[key]&&!Object.values(m).includes(ST[key])){say('Perangkat terlepas, pindah ke default');ST[key]=''}
   e.value=ST[key]||'';
 }
 function setDevices(ins,outs){
@@ -538,7 +538,7 @@ let lastSrc={},plugsDone=false;
       if(t[k]&&typeof t[k]=='object'&&o[k]&&typeof o[k]=='object')merge(t[k],o[k]);
       else if(t[k]===null||typeof t[k]==typeof o[k])t[k]=o[k]}};
     merge(S,d.S);
-    if(IDS.includes(d.sel))sel=d.sel;
+    if(MENU.includes(d.sel))sel=d.sel;
     lastSrc=d.src||{};
     if(lastSrc.music)autoCable=1;   /* hormati pilihan sumber musik terakhir */
   }catch(e){}
@@ -551,7 +551,7 @@ function restorePlugs(){
   refresh();
 }
 if(NATIVE){window.__JUCE__.backend.addEventListener('host',onHost);meterLoop();send({type:'ready'});send({type:'settings',ST});apply();
-  for(const i of IDS){const t=lastSrc[i];if(t&&/^(mic|cable|demo|off)$/.test(t))useSource(i,t)}}
+  useSource('1','mic');useSource('music','cable');useSource('2','off');useSource('3','off')}
 button('bhelp','Setelan audio',890,15,65,59).onclick=()=>{scan(false);lat();$('#set').showModal()};
 button('bx','Hentikan suara',1165,23,41,43).onclick=()=>{IDS.forEach(i=>{release(i);if(/^(mic|cable)$/.test(src[i].type))src[i].type='demo'});if(ac)play(false)};
 refresh();
