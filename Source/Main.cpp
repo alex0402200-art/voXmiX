@@ -234,7 +234,7 @@ private:
 class VoxMixApp : public JUCEApplication {
 public:
     const String getApplicationName() override { return "VoxMix"; }
-    const String getApplicationVersion() override { return "1.0.0"; }
+    const String getApplicationVersion() override { return "1.0.1"; }
     void initialise(const String&) override { win = std::make_unique<Window>(); }
     void shutdown() override { win.reset(); }
 private:
