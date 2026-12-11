@@ -186,10 +186,10 @@ function refresh(){
 /* ---------- audio ---------- */
 let ac,N,playing=false,gateT,meterOn=0;
 const LAT=[[64,'Ultra rendah'],[128,'Sangat rendah'],[256,'Rendah'],[512,'Normal'],[1024,'Aman']];
-let ST={inV:'',inM:'',out:'',lat:2};
+let ST={inV:'',inM:'',out:'',lat:2};let AUTO={inV:'',out:''};
 let devId={},autoCable=0;
 try{Object.assign(ST,JSON.parse(localStorage.getItem('voxmix-set-1')))}catch(e){}
-const saveST=()=>{try{localStorage.setItem('voxmix-set-1',JSON.stringify(ST))}catch(e){}send({type:'settings',ST})};
+const saveST=()=>{try{localStorage.setItem('voxmix-set-1',JSON.stringify(ST))}catch(e){}send({type:'settings',ST:{...ST,inV:ST.inV||AUTO.inV,out:ST.out||AUTO.out}})};
 const NATIVE=!!window.__JUCE__,hostPk=[-99,-99];
 const send=o=>{try{if(window.__JUCE__)window.__JUCE__.backend.emitEvent('msg',o)}catch(e){}};
 const db=v=>v<=-60?0:Math.pow(10,v/20);
@@ -463,37 +463,33 @@ draw.push(()=>{const on=!!C().plugin;pg.classList.toggle('on',on);pg.setAttribut
 /* setelan audio */
 const warn=()=>{const o=$('#s-out').selectedOptions[0];$('#s-warn').textContent=o&&/cable input/i.test(o.text)?'Awas: output ke CABLE Input membuat suara berputar (feedback).':''};
 const lat=()=>{const [n,t]=LAT[ST.lat];$('#s-lat').value=ST.lat;$('#s-latv').textContent=t;$('#s-latn').textContent='Buffer '+n+' sampel ≈ '+(n/48).toFixed(1)+' ms'+(ac?' · terukur: '+Math.round((ac.baseLatency+(ac.outputLatency||0))*1000)+' ms':'')};
-/* pilihan tetap: Mic/Speaker bawaan, Jack 3.5, USB 1, USB 2, Bluetooth. Yang tidak terhubung tidak bisa diklik */
-const SLOTS_ALL=[['usb1','USB 1'],['usb2','USB 2'],['jack','Jack 3.5'],['bt','Bluetooth']];
-const SLOTS={in:SLOTS_ALL,out:SLOTS_ALL};
+/* semua perangkat yang terbaca Windows ditampilkan dengan nama aslinya (tidak ada yang disembunyikan).
+   Otomatis = pilih perangkat eksternal (USB, lalu Bluetooth untuk output) kalau ada, kalau tidak pakai default Windows. */
 const esc=t=>String(t).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
-const kindOf=(n,io)=>/bluetooth|hands-?free|ag audio|a2dp|airpods|buds|\bbt\b/i.test(n)?'bt':/usb/i.test(n)?'usb':
-  io=='in'?(/array|internal|built-?in|digital mic|dmic/i.test(n)?'int':/realtek|line|headset|mic in|front|rear|jack|aux/i.test(n)?'jack':'usb')
-  :(/speaker|headphone|headset|line|front|rear|jack|realtek|internal|built-?in/i.test(n)?'int':'usb');
-/* perangkat yang tidak cocok slot manapun tetap muncul di grup "Lainnya", jadi tidak ada yang hilang */
-function slotMap(list,io){const m={},u=[],rest=[];
-  for(const n of [...list].sort((x,y)=>/realtek/i.test(y)-/realtek/i.test(x))){
-    if(/cable|virtual|vb-audio/i.test(n))continue;let k=kindOf(n,io);if(k=='int')k='jack';
-    if(k=='usb')u.push(n);else if(!m[k])m[k]=n;else rest.push(n)}
-  m.usb1=u[0];m.usb2=u[1];rest.push(...u.slice(2));return {m,rest}}
+const kindOf=n=>/bluetooth|hands-?free|ag audio|a2dp|airpods|buds|\bbt\b/i.test(n)?'bt':/usb/i.test(n)?'usb':
+  /realtek|conexant|high definition|smart sound|internal|built-?in|array|digital mic|dmic|jack|hdmi|nvidia|display|stereo mix/i.test(n)?'jack':'ext';
+const KTAG={usb:'USB',ext:'USB / eksternal',bt:'Bluetooth',jack:'Bawaan / Jack 3.5'},KORD={usb:0,ext:1,bt:2,jack:3};
+const realDevs=list=>[...list].filter(n=>!/cable|virtual|vb-audio/i.test(n)).sort((a,b)=>KORD[kindOf(a)]-KORD[kindOf(b)]);
+const autoPick=(list,io)=>{const d=realDevs(list);return d.find(n=>/^(usb|ext)$/.test(kindOf(n)))||(io=='out'?d.find(n=>kindOf(n)=='bt'):'')||''};
 function fillSlots(id,io,list,key){
-  const e=$(id),{m,rest}=slotMap(list,io);
-  e.innerHTML='<option value="">Otomatis</option>'+SLOTS[io].map(([k,t])=>m[k]?'<option value="'+esc(m[k])+'">'+t+' — '+esc(m[k])+'</option>':'<option disabled>'+t+' — tidak terhubung</option>').join('');
-  if(ST[key]&&!Object.values(m).includes(ST[key])){say('Perangkat terlepas, pindah ke default');ST[key]=''}
+  const e=$(id),d=realDevs(list),a=AUTO[key];
+  e.innerHTML='<option value="">Otomatis'+(a?' → '+esc(a):' (default Windows)')+'</option>'+(d.length?d.map(n=>'<option value="'+esc(n)+'">'+KTAG[kindOf(n)]+' — '+esc(n)+'</option>').join(''):'<option disabled>Tidak ada perangkat terdeteksi</option>');
+  if(ST[key]&&!d.includes(ST[key])){say('Perangkat terlepas, pindah ke otomatis');ST[key]=''}
   e.value=ST[key]||'';
 }
 function setDevices(ins,outs){
   let demo=false;
-  if(!NATIVE&&!ins.length&&!outs.length){demo=true;ins=['Microphone Array (Contoh)','USB Microphone (Contoh)','CABLE Output (VB-Audio Virtual Cable)'];outs=['Speakers (Contoh)','USB Headphones (Contoh)']}
-  const b=[ST.inV,ST.out,ST.inM];
+  if(!NATIVE&&!ins.length&&!outs.length){demo=true;ins=['Jack Mic (Realtek Audio)','Microphone (BC06)','CABLE Output (VB-Audio Virtual Cable)'];outs=['Speakers / Headphones (Realtek Audio)','Speakers (BC06)','CABLE In 16ch (VB-Audio Virtual Cable)']}
+  const b=[ST.inV||AUTO.inV,ST.out||AUTO.out,ST.inM];
+  AUTO.inV=autoPick(ins,'in');AUTO.out=autoPick(outs,'out');
   fillSlots('#s-in','in',ins,'inV');fillSlots('#s-out','out',outs,'out');
   const c=ins.find(x=>/cable output/i.test(x));ST.inM=c||'';
   const a=$('#s-mus');a.textContent=c?'✓ VB-Cable terdeteksi (otomatis)':'VB-Cable tidak terdeteksi — pasang VB-Cable dulu';a.className='auto '+(c?'ok':'bad');
   $('#s-note').textContent=demo?'Daftar contoh (preview). Di app .exe daftar diambil dari laptop dan diperbarui otomatis.':'Terdeteksi Windows: '+ins.length+' input, '+outs.length+' output';
   saveST();warn();
   if(!demo){
-    if(b[0]!=ST.inV)IDS.forEach(i=>src[i].type=='mic'&&useSource(i,'mic'));
-    if(b[1]!=ST.out&&ac&&ac.setSinkId)ac.setSinkId(devId[ST.out]||ST.out||'').catch(()=>{});
+    if(b[0]!=(ST.inV||AUTO.inV))IDS.forEach(i=>src[i].type=='mic'&&useSource(i,'mic'));
+    if(b[1]!=(ST.out||AUTO.out)&&ac&&ac.setSinkId)ac.setSinkId(devId[ST.out]||ST.out||'').catch(()=>{});
     if(c&&!autoCable){autoCable=1;if(src.music.type=='demo')useSource('music','cable')}
     else if((c||'')!=b[2]&&src.music.type=='cable')useSource('music','cable');
   }
