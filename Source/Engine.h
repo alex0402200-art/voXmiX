@@ -9,6 +9,7 @@ struct StripParams {
     float gain=0,pan=0,high=0,mid=0,low=0,comp=-40,gate=-60,rtime=1.8f,delay=420,fxmix=60,level=75,fader=0;
     bool pad=false,mute=false,solo=false,pfl=false,chon=true,eqon=true,compon=false,gateon=false,fxon=true,hpf=false;
     int fxtype=0; // 0 hall, 1 room, 2 echo
+    float e7[7]={0,0,0,0,0,0,0}; bool e7on=true;   // EQ 7 band: 63, 160, 400, 1k, 2.5k, 6.3k, 16k Hz (dB)
 };
 struct MixParams { StripParams s[4]; float masterL=0,masterR=0; bool talking=false; };
 
@@ -57,12 +58,15 @@ struct Strip {
     AudioTransportSource transport; std::unique_ptr<AudioFormatReaderSource> fileSrc; CriticalSection fileLock;
     using Filt = dsp::ProcessorDuplicator<dsp::IIR::Filter<float>,dsp::IIR::Coefficients<float>>;
     Filt hp,lo,mi,hi; float cl=999,cm=999,ch=999;
+    Filt b7[7]; float c7[7]={999,999,999,999,999,999,999};
     dsp::Compressor<float> comp; Reverb rev; dsp::DelayLine<float> dly{96000};
     float gateG=1,gateEnv=0; double sr=48000; float phase=0; float dlp[2]={0,0};
 
     void prepare(double s,int bs){
         sr=s; dsp::ProcessSpec sp{s,(uint32)bs,2};
         hp.prepare(sp);lo.prepare(sp);mi.prepare(sp);hi.prepare(sp);comp.prepare(sp);dly.prepare(sp);
+        for(auto& f:b7) f.prepare(sp);
+        for(auto& x:c7) x=999.f;
         *hp.state=*dsp::IIR::Coefficients<float>::makeHighPass(s,80.0);
         rev.setSampleRate(s); rev.reset(); comp.setRatio(3); comp.setAttack(10); comp.setRelease(120);
         cl=cm=ch=999; transport.prepareToPlay(bs,s);
@@ -82,6 +86,15 @@ struct Strip {
                 *mi.state=*dsp::IIR::Coefficients<float>::makePeakFilter(sr,2500.0,0.8f,Decibels::decibelsToGain(cm));
                 *hi.state=*dsp::IIR::Coefficients<float>::makeHighShelf(sr,12000.0,0.7f,Decibels::decibelsToGain(ch)); }
             lo.process(ctx);mi.process(ctx);hi.process(ctx); }
+        if(p.e7on){   // EQ 7 band (popup di UI), per channel
+            static const double f7[7]={63.0,160.0,400.0,1000.0,2500.0,6300.0,16000.0};
+            for(int k=0;k<7;++k){
+                if(c7[k]!=p.e7[k]){ c7[k]=p.e7[k];
+                    const double fr=jmin(f7[k],sr*0.45); const float gn=Decibels::decibelsToGain(c7[k]);
+                    if(k==0)      *b7[k].state=*dsp::IIR::Coefficients<float>::makeLowShelf(sr,fr,0.7f,gn);
+                    else if(k==6) *b7[k].state=*dsp::IIR::Coefficients<float>::makeHighShelf(sr,fr,0.7f,gn);
+                    else          *b7[k].state=*dsp::IIR::Coefficients<float>::makePeakFilter(sr,fr,1.0f,gn); }
+                b7[k].process(ctx); } }
         if(p.compon){ comp.setThreshold(p.comp); comp.process(ctx); }
         if(p.fxon){
             float m=p.fxmix/100.f;

@@ -70,6 +70,7 @@ private:
         else if (t == "plugin")      loadPlugin(chIndex(v["ch"]), false, v["name"].toString());
         else if (t == "fxplugin")    loadPlugin(chIndex(v["ch"]), true,  v["name"].toString());
         else if (t == "openPlugin")  openEditor(chIndex(v["ch"]), v["slot"].toString() == "fx");
+        else if (t == "youtube")     openYouTube();
     }
 
     // ---- state dari UI -> engine
@@ -85,6 +86,8 @@ private:
             p.pad = (bool) tg["pad"]; p.mute = (bool) tg["mute"]; p.solo = (bool) tg["solo"]; p.pfl = (bool) tg["pfl"];
             p.chon = (bool) tg["chon"]; p.eqon = (bool) tg["eqon"]; p.compon = (bool) tg["compon"]; p.gateon = (bool) tg["gateon"];
             p.fxon = (bool) tg["fxon"]; p.hpf = (bool) tg["hpf"];
+            auto e7 = s["e7"]; for (int b = 0; b < 7; ++b) p.e7[b] = (float)(double) e7[b];
+            auto eo = s["e7on"]; p.e7on = eo.isVoid() ? true : (bool) eo;
             auto ft = s["fxtype"].toString(); p.fxtype = ft == "room" ? 1 : ft == "echo" ? 2 : ft == "dangdut" ? 3 : 0;
         }
         m.masterL = (float)(double) f["masterL"]; m.masterR = (float)(double) f["masterR"]; m.talking = (bool) v["talking"];
@@ -99,6 +102,42 @@ private:
             return;
         }
         engine.strips[i].src = kind == "mic" ? Strip::Mic : kind == "cable" ? Strip::Cable : kind == "demo" ? Strip::Demo : Strip::Off;
+    }
+
+    // ---- YouTube: jendela Chrome/Edge sendiri (mode gelap) di separuh kiri, VoxMix digeser ke separuh kanan
+    void openYouTube() {
+        Rectangle<int> area(0, 0, 1280, 720);
+        if (auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay()) area = d->userArea;
+        const int half = area.getWidth() / 2;
+        if (auto* w = getTopLevelComponent()) w->setBounds(area.getX() + half, area.getY(), area.getWidth() - half, area.getHeight());
+
+        Array<File> cands;
+        auto pf = File::getSpecialLocation(File::globalApplicationsDirectory);
+        auto local = File::getSpecialLocation(File::userApplicationDataDirectory).getParentDirectory().getChildFile("Local");
+        cands.add(pf.getChildFile("Google/Chrome/Application/chrome.exe"));
+       #if JUCE_WINDOWS
+        auto pf86 = File::getSpecialLocation(File::globalApplicationsDirectoryX86);
+        cands.add(pf86.getChildFile("Google/Chrome/Application/chrome.exe"));
+       #endif
+        cands.add(local.getChildFile("Google/Chrome/Application/chrome.exe"));
+       #if JUCE_WINDOWS
+        cands.add(pf86.getChildFile("Microsoft/Edge/Application/msedge.exe"));
+       #endif
+        cands.add(pf.getChildFile("Microsoft/Edge/Application/msedge.exe"));
+
+        for (auto& exe : cands) {
+            if (!exe.existsAsFile()) continue;
+            StringArray args; args.add(exe.getFullPathName());
+            args.add("--app=https://www.youtube.com");
+            args.add("--user-data-dir=" + dataDir().getChildFile("YouTube").getFullPathName());   // profil sendiri: mode gelap + posisi jendela pasti jalan
+            args.add("--window-position=" + String(area.getX()) + "," + String(area.getY()));
+            args.add("--window-size=" + String(half) + "," + String(area.getHeight()));
+            args.add("--force-dark-mode"); args.add("--no-first-run"); args.add("--no-default-browser-check");
+            ytProc = std::make_unique<ChildProcess>();
+            if (ytProc->start(args, 0)) return say("YouTube dibuka di kiri");
+        }
+        URL("https://www.youtube.com").launchInDefaultBrowser();
+        say("Chrome/Edge tidak ditemukan, dibuka di browser biasa");
     }
 
     // ---- perangkat audio
@@ -225,7 +264,7 @@ private:
 
     Engine engine; AudioDeviceManager mainMgr, cableMgr; AudioPluginFormatManager pluginFmt;
     Array<PluginDescription> plugins; OwnedArray<PluginWindow> windows; std::unique_ptr<FileChooser> chooser;
-    String lastIn, lastOut, lastCable; int lastBuf = 0;
+    String lastIn, lastOut, lastCable; int lastBuf = 0; std::unique_ptr<ChildProcess> ytProc;
     String lastSig; int tick = 0; std::unique_ptr<XmlElement> savedPlugins; StringPairArray slotNames;
     WebBrowserComponent web;
 };
