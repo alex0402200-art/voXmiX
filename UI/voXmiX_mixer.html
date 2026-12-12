@@ -29,6 +29,29 @@ select{opacity:0;cursor:pointer;font-size:16px}
 #toast{display:none}
 @media(max-width:600px){body{padding:0}#mixer{width:min(100vw,100vh*1222/1287)}#toast{display:block;position:fixed;left:8px;right:8px;bottom:8px;text-align:center;font-size:13px;color:#9fe8a6}}
 #chbtn{opacity:1}
+#eq7{position:absolute;z-index:30;left:5%;width:90%;top:50%;transform:translateY(-50%) scale(.68);background:#060707f7;border:.5cqw solid #454849;border-radius:3cqw;padding:1.2cqw;box-shadow:0 0 3cqw #000}
+#eq7[hidden]{display:none}
+#eq7 .eh{display:flex;align-items:center;gap:2cqw;padding:1.2cqw 2cqw;border:.35cqw solid #00a91d;border-radius:2.4cqw 2.4cqw .4cqw .4cqw;background:#070908;box-shadow:0 0 1.2cqw #00e52b}
+#eq7 .lg{font-size:4.4cqw;font-weight:900;font-style:italic;letter-spacing:-.3cqw;white-space:nowrap}#eq7 .lg b{color:#00f52a}
+#eq7 .sp{width:.3cqw;height:5cqw;background:#ddd}
+#eq7 .hd{flex:1;color:#00f52a;font-size:2.7cqw;font-weight:800;white-space:nowrap}
+#eq7 .pw{display:flex;align-items:center;gap:1.2cqw;border:.25cqw solid #414747;border-radius:6cqw;padding:.7cqw 1.8cqw .7cqw 1cqw;background:#080a09;font-size:3cqw;font-weight:700}
+#eq7 .l7{width:6cqw;height:4cqw;border-radius:4cqw;background:#202522;border:.3cqw solid #343b36}
+#eq7 .pw.act .l7{background:#00f52a;border-color:#9affaa;box-shadow:0 0 1cqw #00f52a,inset 0 0 .8cqw #baffc3}
+#eq7 .ea{display:flex;gap:.5cqw;margin-top:1.2cqw;padding:1.6cqw 1cqw 1cqw;border:.3cqw solid #555b5b;border-radius:2.4cqw;background:radial-gradient(ellipse at 50% 0,#252929,#0a0c0c)}
+#eq7 .sc{position:relative;width:7cqw;height:38cqw;font-size:2.2cqw;font-weight:700}#eq7 .sc span{position:absolute;right:.4cqw;transform:translateY(-50%)}
+#eq7 .bd{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center}
+#eq7 .tw{position:relative;width:100%;height:38cqw;display:flex;justify-content:center;background:repeating-linear-gradient(#0000 0 calc(7.1% - 1px),#c7cbcb55 calc(7.1% - 1px) 7.1%)}
+#eq7 input{-webkit-appearance:none;appearance:none;position:relative;width:90%;height:100%;margin:0;background:transparent;writing-mode:vertical-lr;direction:rtl;cursor:ns-resize;touch-action:none}
+#eq7 input::-webkit-slider-runnable-track{width:2.4cqw;background:#020303;border:.25cqw solid #252929;border-radius:3cqw}
+#eq7 input::-moz-range-track{width:2.4cqw;background:#020303;border:.25cqw solid #252929;border-radius:3cqw}
+#eq7 input::-webkit-slider-thumb{-webkit-appearance:none;width:8cqw;height:5.5cqw;border-radius:.8cqw;border:.2cqw solid #9b9fa0;margin-left:-2.8cqw;background:linear-gradient(#f4f4f4,#777b7d 34%,#252829 48%,#00ee28 50%,#00a91b 58%,#777b7d 62%,#e5e5e5)}
+#eq7 input::-moz-range-thumb{width:8cqw;height:5.5cqw;border-radius:.8cqw;border:.2cqw solid #9b9fa0;background:linear-gradient(#f4f4f4,#777b7d 34%,#252829 48%,#00ee28 50%,#00a91b 58%,#777b7d 62%,#e5e5e5)}
+#eq7 input:disabled{opacity:.35}
+#eq7 .fq{margin-top:1cqw;width:100%;text-align:center;padding:.9cqw 0;border:.25cqw solid #343939;border-radius:1.6cqw;background:#080a0a;font-weight:800;font-size:1.9cqw;white-space:nowrap}
+#eq7 .ro{color:#aeb6b1;font-size:1.7cqw;margin-top:.5cqw}
+#eq7 .ef{display:flex;justify-content:space-between;align-items:center;margin-top:1cqw;color:#9da49f;font-size:1.8cqw}
+#eq7 .ef button{border:1px solid #666;padding:.4cqw 1.8cqw;font-size:2cqw;margin-left:1cqw}
 #pop{position:absolute;z-index:20;background:#000;border:1px solid #19f52a;border-radius:7px;box-shadow:0 6px 18px #000;padding:3px;width:max-content;font-size:max(1.3cqw,12px);font-weight:700}
 #pop button{display:block;width:100%;padding:.45em .8em;text-align:left;font:inherit;border-radius:4px;white-space:nowrap}
 #pop button:hover{background:#ffffff1c}
@@ -57,10 +80,10 @@ dialog#set .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 <input type="file" id="file" accept="audio/*" hidden>
 <dialog id="help"><h3>Cara pakai</h3><ul>
 <li><b>PLAY</b>: putar / hentikan suara demo.</li>
-<li><b>Tombol CH ▼</b>: pilih Channel 1 (mikrofon) atau Musik (VB-Cable). Pakai headphone untuk mikrofon.</li>
+<li><b>Tombol CH ▼</b>: pilih Channel 1 (mikrofon) atau Musik (Stereo Mix / VB-Cable). Pakai headphone untuk mikrofon.</li>
 <li><b>Tombol USB</b>: pilih file audio, atau buka YouTube.</li><li>SOLO hanya membunyikan channel itu. PFL mendengarkannya sebelum fader.</li>
 <li>Knob dan fader: arahkan kursor lalu scroll 2 jari di touchpad (atau roda mouse), atau tekan panah atas/bawah. Bisa juga tekan lalu geser atas/bawah. Klik ganda untuk reset.</li>
-<li><b>EQ</b> (bawah): meratakan EQ. <b>X</b>: hentikan suara.</li>
+<li><b>EQ</b> (bawah): buka EQ 7 band untuk channel yang dipilih. <b>X</b>: hentikan suara.</li>
 <li><b>+PG</b>: pilih plugin untuk channel itu (hijau = ada plugin aktif). Ikon gerigi: setelan audio. Talkback mengecilkan musik selama ditahan.</li>
 </ul>
 <h3 style="margin-top:14px">Tentang</h3>
@@ -72,7 +95,7 @@ dialog#set .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 </ul><form method="dialog"><button>Tutup</button></form></dialog>
 <dialog id="set"><h3>Setelan audio</h3>
 <label>Input vokal (mikrofon)</label><select id="s-in"></select>
-<label>Input musik</label><div id="s-mus" class="auto"></div>
+<label>Input musik</label><select id="s-mus"></select>
 <label>Output (speaker / headphone)</label><select id="s-out"></select>
 <small id="s-note"></small><div class="warn" id="s-warn"></div>
 <label>Latensi suara vokal: <b id="s-latv"></b></label><input type="range" id="s-lat" min="0" max="4" step="1"><small id="s-latn"></small>
@@ -98,7 +121,7 @@ const VAL={high:[366,301],mid:[518,301],low:[670,301],comp:[367,545],gate:[521,5
 const IDS=['1','2','3','music'],MENU=['1','music'],NAMES={1:'Channel 1',2:'Channel 2',3:'Channel 3',music:'Musik'};
 const FADERS={ch:'Fader channel',music:'Musik',masterL:'Master L',masterR:'Master R'};
 const TOGGLES={pad:false,mute:false,solo:false,pfl:false,chon:true,eqon:true,compon:false,gateon:false,fxon:true,hpf:false};
-const strip=id=>({k:Object.fromEntries(Object.entries(KNOBS).map(([n,d])=>[n,d[3]])),t:{...TOGGLES,fxon:id!='music',chon:id=='1'||id=='music'},fxtype:'hall',preset:'default',plugin:null,fxplug:null});
+const strip=id=>({k:Object.fromEntries(Object.entries(KNOBS).map(([n,d])=>[n,d[3]])),t:{...TOGGLES,fxon:id!='music',chon:id=='1'||id=='music'},e7:[0,0,0,0,0,0,0],e7on:true,fxtype:'hall',preset:'default',plugin:null,fxplug:null});
 const defaults=()=>({c:Object.fromEntries(IDS.map(i=>[i,strip(i)])),f:{1:0,2:0,3:0,music:0,masterL:0,masterR:0}});
 let S=defaults(),sel='1',talking=false;
 const C=()=>S.c[sel], fkey=n=>n=='ch'?sel:n;
@@ -177,7 +200,7 @@ function names(){
     const fp=box==fxName&&C().fxplug,c=fp||sel.value!=def;box.textContent=fp||(c?sel.selectedOptions[0].text:'');box.style.background=c?bg:'transparent';box.style.overflow='hidden';
   }
 }
-function refresh(){
+function refresh(){if(eq7&&!eq7.hidden)eqSync();
   draw.forEach(f=>f());
   for(const [n,b] of Object.entries(toggles)){b.classList.toggle('on',C().t[n]);b.setAttribute('aria-pressed',C().t[n])}
   $('#fxtype').value=C().fxtype;$('#preset').value=C().preset;names();chNames();apply();
@@ -186,7 +209,7 @@ function refresh(){
 /* ---------- audio ---------- */
 let ac,N,playing=false,gateT,meterOn=0;
 const LAT=[[64,'Ultra rendah'],[128,'Sangat rendah'],[256,'Rendah'],[512,'Normal'],[1024,'Aman']];
-let ST={inV:'',inM:'',out:'',lat:2};let AUTO={inV:'',out:''};
+let ST={inV:'',inM:'',mus:'',out:'',lat:2};let INS=[];let AUTO={inV:'',out:''};
 let devId={},autoCable=0;
 try{Object.assign(ST,JSON.parse(localStorage.getItem('voxmix-set-1')))}catch(e){}
 const saveST=()=>{try{localStorage.setItem('voxmix-set-1',JSON.stringify(ST))}catch(e){}send({type:'settings',ST:{...ST,inV:ST.inV||AUTO.inV,out:ST.out||AUTO.out}})};
@@ -350,7 +373,7 @@ async function useSource(id,type){
   release(id);src[id].type=type;
   if(type=='off')return say(NAMES[id]+': dimatikan');
   if(type=='demo')return say(NAMES[id]+': suara demo');
-  if(type=='cable'&&!ST.inM){src[id].type='demo';return say('Pilih input musik (VB-Cable) di Setelan')}
+  if(type=='cable'&&!ST.inM){src[id].type='demo';return say('Pilih input musik (Stereo Mix / VB-Cable) di Setelan')}
   try{
     const dev=type=='cable'?ST.inM:ST.inV;
     const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,latency:{ideal:LAT[ST.lat][0]/48000},...(dev&&{deviceId:{exact:devId[dev]||dev}})}});
@@ -415,7 +438,7 @@ for(const [id,label,x,y,w,h] of [['preset','Preset',971,15,131,59],['fxtype','Je
 }
 popButton(button('busb','USB: sumber musik',895,1171,97,59),()=>[
   ['Pilih audio…',src.music.type=='file',()=>useSource('music','file')],
-  ['Buka YouTube ↗',false,()=>window.open('https://www.youtube.com','_blank','noopener')]]);
+  ['Buka YouTube ↗',false,()=>NATIVE?send({type:'youtube'}):window.open('https://www.youtube.com','_blank','noopener')]]);
 document.addEventListener('pointerdown',e=>{if(anchor&&!pop.contains(e.target)&&e.target!=anchor)closePop()},true);
 document.addEventListener('keydown',e=>{if(e.key=='Escape')closePop()});
 
@@ -451,7 +474,17 @@ const PRESETS={default:{},
   karaoke:{k:{high:2,fxmix:75,rtime:2.5,delay:280}}};
 $('#preset').onchange=e=>{const p=PRESETS[e.target.value],d=strip(sel);d.plugin=C().plugin;d.fxplug=C().fxplug;Object.assign(d.k,p.k);Object.assign(d.t,p.t);d.preset=e.target.value;S.c[sel]=d;refresh();say(NAMES[sel]+' · '+e.target.selectedOptions[0].text)};
 $('#fxtype').onchange=e=>{C().fxtype=e.target.value;C().fxplug=null;names();apply();say(e.target.selectedOptions[0].text)};
-button('bflat','EQ rata',626,955,99,103).onclick=()=>{C().k.low=C().k.mid=C().k.high=0;refresh();say('EQ rata')};
+var eq7=document.createElement('div');eq7.id='eq7';eq7.hidden=true;
+eq7.innerHTML='<div class="eh"><div class="lg">Vo<b>x</b>Mi<b>x</b></div><div class="sp"></div><div class="hd" id="eqt"></div><button id="eqp" class="pw act" aria-pressed="true"><i class="l7"></i><span>EQ</span></button></div><div class="ea"><div class="sc"><span style="top:7.2%">+12</span><span style="top:28.6%">+6</span><span style="top:50%">0</span><span style="top:71.4%">-6</span><span style="top:92.8%">-12</span></div>'+['63Hz','160Hz','400Hz','1KHz','2.5KHz','6.3KHz','16KHz'].map((f,i)=>'<div class="bd"><div class="tw"><input type="range" min="-12" max="12" step="0.5" value="0" data-i="'+i+'" aria-label="'+f+'"></div><div class="fq">'+f+'</div><div class="ro">0.0 dB</div></div>').join('')+'</div><div class="ef"><span id="eqs">EQUALIZER ON</span><span><button id="eqr">Rata</button><button id="eqx">Tutup</button></span></div>';
+$('#mixer').appendChild(eq7);
+function eqSync(){const c=C();c.e7||(c.e7=[0,0,0,0,0,0,0]);const on=c.e7on!==false;$('#eqt').textContent='7 BAND EQ \u00b7 '+NAMES[sel].toUpperCase();
+  $('#eqp').classList.toggle('act',on);$('#eqp').setAttribute('aria-pressed',on);$('#eqs').textContent=on?'EQUALIZER ON':'EQUALIZER OFF';$('#eqs').style.color=on?'':'#ff7777';
+  eq7.querySelectorAll('input').forEach((r,i)=>{r.value=c.e7[i];r.disabled=!on;r.parentNode.nextSibling.nextSibling.textContent=(c.e7[i]>0?'+':'')+c.e7[i].toFixed(1)+' dB'})}
+eq7.oninput=e=>{const r=e.target;if(r.dataset.i==null)return;C().e7[+r.dataset.i]=+r.value;eqSync();apply()};
+eq7.querySelector('#eqp').onclick=()=>{const c=C();c.e7on=c.e7on===false;eqSync();apply()};
+eq7.querySelector('#eqr').onclick=()=>{C().e7.fill(0);eqSync();apply();say('EQ rata')};
+eq7.querySelector('#eqx').onclick=()=>{eq7.hidden=true};
+button('bflat','EQ 7 band',626,955,99,103).onclick=()=>{eq7.hidden=!eq7.hidden;if(!eq7.hidden)eqSync()};
 /* +PG: plugin per channel */
 const pgl=put(el('div','patch'),61,134,60,24);
 pgl.textContent='+PG';pgl.style.cssText+=';background:linear-gradient(#2e302f,#262827);color:#fff;font-size:'+26/W*100+'cqw';
@@ -461,7 +494,15 @@ function setPlug(n){C().plugin=n;refresh();say(NAMES[sel]+(n?': plugin '+n:': ta
 pg.onclick=()=>anchor==pg?closePop():openPop(pg,['Plugin '+NAMES[sel]+' (preview)',...PLUGS.map(n=>[n,C().plugin==n,()=>setPlug(n)]),'-',['Tanpa plugin',!C().plugin,()=>setPlug(null)],...(C().plugin?[['Buka jendela plugin',false,()=>send({type:'openPlugin',ch:sel,slot:'tone'})]]:[]),['Pindai ulang plugin',false,()=>send({type:'scanPlugins'})]]);
 draw.push(()=>{const on=!!C().plugin;pg.classList.toggle('on',on);pg.setAttribute('aria-pressed',on);pgl.style.color=on?'#9dff9f':'#fff'});
 /* setelan audio */
-const warn=()=>{const o=$('#s-out').selectedOptions[0];$('#s-warn').textContent=o&&/cable input/i.test(o.text)?'Awas: output ke CABLE Input membuat suara berputar (feedback).':''};
+const warn=()=>{const o=$('#s-out').selectedOptions[0],eo=ST.out||AUTO.out;
+  $('#s-warn').textContent=o&&/cable input/i.test(o.text)?'Awas: output ke CABLE Input membuat suara berputar (feedback).':
+    /stereo mix/i.test(ST.inM)&&(!eo||/realtek|speakers \/ headphones/i.test(eo))?'Awas: Musik dari Stereo Mix + output ke speaker laptop (Realtek) membuat suara berputar. Pilih output lain (speaker luar / headphone).':''};
+function fillMus(){
+  const e=$('#s-mus'),cb=INS.find(n=>/cable output/i.test(n)),sm=INS.find(n=>/stereo mix/i.test(n)),d=[sm,cb].filter(Boolean),auto=sm||cb||'';
+  e.innerHTML='<option value="">Otomatis'+(auto?' → '+(auto==sm?'Stereo Mix':'VB-Cable'):' (belum ada sumber)')+'</option>'+(sm?'<option value="'+esc(sm)+'">Stereo Mix — '+esc(sm)+'</option>':'')+(cb?'<option value="'+esc(cb)+'">VB-Cable — '+esc(cb)+'</option>':'')+(d.length?'':'<option disabled>Stereo Mix / VB-Cable tidak ditemukan</option>');
+  if(ST.mus&&!d.includes(ST.mus))ST.mus='';
+  e.value=ST.mus||'';ST.inM=ST.mus||auto;
+}
 const lat=()=>{const [n,t]=LAT[ST.lat];$('#s-lat').value=ST.lat;$('#s-latv').textContent=t;$('#s-latn').textContent='Buffer '+n+' sampel ≈ '+(n/48).toFixed(1)+' ms'+(ac?' · terukur: '+Math.round((ac.baseLatency+(ac.outputLatency||0))*1000)+' ms':'')};
 /* semua perangkat yang terbaca Windows ditampilkan dengan nama aslinya (tidak ada yang disembunyikan).
    Otomatis = pilih perangkat eksternal (USB, lalu Bluetooth untuk output) kalau ada, kalau tidak pakai default Windows. */
@@ -469,7 +510,7 @@ const esc=t=>String(t).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g
 const kindOf=n=>/bluetooth|hands-?free|ag audio|a2dp|airpods|buds|\bbt\b/i.test(n)?'bt':/usb/i.test(n)?'usb':
   /realtek|conexant|high definition|smart sound|internal|built-?in|array|digital mic|dmic|jack|hdmi|nvidia|display|stereo mix/i.test(n)?'jack':'ext';
 const KTAG={usb:'USB',ext:'USB / eksternal',bt:'Bluetooth',jack:'Bawaan / Jack 3.5'},KORD={usb:0,ext:1,bt:2,jack:3};
-const realDevs=list=>[...list].filter(n=>!/cable|virtual|vb-audio/i.test(n)).sort((a,b)=>KORD[kindOf(a)]-KORD[kindOf(b)]);
+const realDevs=list=>[...list].filter(n=>!/cable|virtual|vb-audio|stereo mix/i.test(n)).sort((a,b)=>KORD[kindOf(a)]-KORD[kindOf(b)]);
 const autoPick=(list,io)=>{const d=realDevs(list);return d.find(n=>/^(usb|ext)$/.test(kindOf(n)))||(io=='out'?d.find(n=>kindOf(n)=='bt'):'')||''};
 function fillSlots(id,io,list,key){
   const e=$(id),d=realDevs(list),a=AUTO[key];
@@ -479,12 +520,11 @@ function fillSlots(id,io,list,key){
 }
 function setDevices(ins,outs){
   let demo=false;
-  if(!NATIVE&&!ins.length&&!outs.length){demo=true;ins=['Jack Mic (Realtek Audio)','Microphone (BC06)','CABLE Output (VB-Audio Virtual Cable)'];outs=['Speakers / Headphones (Realtek Audio)','Speakers (BC06)','CABLE In 16ch (VB-Audio Virtual Cable)']}
+  if(!NATIVE&&!ins.length&&!outs.length){demo=true;ins=['Jack Mic (Realtek Audio)','Microphone (BC06)','Stereo Mix (Realtek Audio)','CABLE Output (VB-Audio Virtual Cable)'];outs=['Speakers / Headphones (Realtek Audio)','Speakers (BC06)','CABLE In 16ch (VB-Audio Virtual Cable)']}
   const b=[ST.inV||AUTO.inV,ST.out||AUTO.out,ST.inM];
   AUTO.inV=autoPick(ins,'in');AUTO.out=autoPick(outs,'out');
   fillSlots('#s-in','in',ins,'inV');fillSlots('#s-out','out',outs,'out');
-  const c=ins.find(x=>/cable output/i.test(x));ST.inM=c||'';
-  const a=$('#s-mus');a.textContent=c?'✓ VB-Cable terdeteksi (otomatis)':'VB-Cable tidak terdeteksi — pasang VB-Cable dulu';a.className='auto '+(c?'ok':'bad');
+  INS=ins;fillMus();const c=ST.inM;
   $('#s-note').textContent=demo?'Daftar contoh (preview). Di app .exe daftar diambil dari laptop dan diperbarui otomatis.':'Terdeteksi Windows: '+ins.length+' input, '+outs.length+' output';
   saveST();warn();
   if(!demo){
@@ -508,6 +548,7 @@ async function scan(ask){
 }
 function restart(){if(NATIVE)return say('Latensi diterapkan');if(!ac)return;IDS.forEach(release);ac.close();ac=N=null;playing=false;bplay.classList.remove('on');clearInterval(demoT);say('Latensi diterapkan, tekan PLAY')}
 $('#s-in').onchange=e=>{ST.inV=e.target.value;saveST();IDS.forEach(i=>src[i].type=='mic'&&useSource(i,'mic'))};
+$('#s-mus').onchange=e=>{ST.mus=e.target.value;fillMus();saveST();warn();if(src.music.type=='cable')useSource('music','cable')};
 $('#s-out').onchange=e=>{ST.out=e.target.value;saveST();warn();if(ac&&ac.setSinkId)ac.setSinkId(devId[ST.out]||ST.out).catch(()=>say('Output tidak bisa dipakai'))};
 $('#s-lat').oninput=e=>{ST.lat=+e.target.value;saveST();lat()};
 $('#s-lat').onchange=restart;
