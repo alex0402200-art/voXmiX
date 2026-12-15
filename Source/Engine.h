@@ -105,7 +105,9 @@ struct Strip {
         float g=Decibels::decibelsToGain(p.gain+(p.pad?-20.f:0.f)); b.applyGain(0,n,g);
         dsp::AudioBlock<float> blk(b); auto sub=blk.getSubBlock(0,(size_t)n); dsp::ProcessContextReplacing<float> ctx(sub);
         if(p.hpf) hp.process(ctx);
-        tone.process(b);
+        // Tone VST3 diproses penuh (100% wet) memakai mekanisme lock PluginSlot.
+        // PluginSlot tidak memiliki method process(); gunakan processWet().
+        tone.processWet(b, dry, n, 1.0f);
         if(p.gateon){ float th=Decibels::decibelsToGain(p.gate);
             for(int i=0;i<n;++i){ float a=jmax(std::abs(L[i]),std::abs(R[i])); gateEnv=a>gateEnv?a:gateEnv*0.9995f;
                 float target=gateEnv>th?1.f:0.f; gateG+=(target-gateG)*(target>gateG?0.01f:0.001f); L[i]*=gateG;R[i]*=gateG; } }
