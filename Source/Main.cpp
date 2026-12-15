@@ -56,7 +56,12 @@ private:
     void emit(const DynamicObject::Ptr& o) { web.emitEventIfBrowserIsVisible("host", var(o.get())); }
     void say(const String& t) { auto* o = new DynamicObject(); o->setProperty("type", "say"); o->setProperty("text", t); emit(o); }
 
-    static int chIndex(const var& v) { auto s = v.toString(); return s == "music" ? 3 : jlimit(0, 2, s.getIntValue() - 1); }
+    static int chIndex(const var& v) {
+        const auto s = v.toString();
+        if (s == "music") return 3;
+        const int channel = s.getIntValue();
+        return (channel >= 1 && channel <= 3) ? channel - 1 : -1;
+    }
 
     void onMsg(const var& v) {
         auto t = v["type"].toString();
@@ -95,6 +100,7 @@ private:
     }
 
     void setSource(int i, const String& kind) {
+        if (i < 0 || i >= 4) return;
         if (kind == "file") {
             chooser = std::make_unique<FileChooser>("Pilih file audio", File(), "*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.aiff");
             chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
@@ -154,8 +160,12 @@ private:
         if (!st.isObject()) return;
         auto inV = st["inV"].toString(), inM = st["inM"].toString(), out = st["out"].toString();
         if (auto* ty = mainMgr.getCurrentDeviceTypeObject()) {   // kosong = pakai default Windows
-            if (inV.isEmpty()) inV = ty->getDeviceNames(true)[ty->getDefaultDeviceIndex(true)];
-            if (out.isEmpty()) out = ty->getDeviceNames(false)[ty->getDefaultDeviceIndex(false)];
+            const auto inputs = ty->getDeviceNames(true);
+            const auto outputs = ty->getDeviceNames(false);
+            const int defaultInput = ty->getDefaultDeviceIndex(true);
+            const int defaultOutput = ty->getDefaultDeviceIndex(false);
+            if (inV.isEmpty() && isPositiveAndBelow(defaultInput, inputs.size())) inV = inputs[defaultInput];
+            if (out.isEmpty() && isPositiveAndBelow(defaultOutput, outputs.size())) out = outputs[defaultOutput];
         }
         int bs = (int) st.getProperty("lat", 2); static const int sizes[] = { 64, 128, 256, 512, 1024 };
         auto setup = mainMgr.getAudioDeviceSetup();
@@ -190,15 +200,27 @@ private:
         o->setProperty("list", l); emit(o);
     }
     void loadPlugin(int i, bool fxSlot, const String& name) {
+        if (i < 0 || i >= 4) return;
         auto& slot = fxSlot ? engine.strips[i].fx : engine.strips[i].tone;
         closeEditor(i, fxSlot);
         if (name.isEmpty() || name == "null") { forgetState(key(i, fxSlot)); slotNames.set(key(i, fxSlot), {}); slot.set(nullptr, engine.sr, engine.maxBlock); return; }
         for (auto& d : plugins) if (d.name == name) {
             const String k = key(i, fxSlot);
             pluginFmt.createPluginInstanceAsync(d, engine.sr, engine.maxBlock,
-                [this, &slot, name, k](std::unique_ptr<AudioPluginInstance> p, const String& err) {
-                    if (p) { restoreState(*p, k, name); slotNames.set(k, name); slot.set(std::move(p), engine.sr, engine.maxBlock); say("Plugin siap: " + name); }
-                    else   say("Plugin gagal: " + err); });
+                [this, i, fxSlot, name, k](std::unique_ptr<AudioPluginInstance> p, const String& err) {
+                    // Ambil kembali slot dari indeks stabil. Jangan menangkap
+                    // variabel referensi lokal (&slot) yang masa hidupnya berakhir
+                    // saat fungsi loadPlugin selesai.
+                    auto& targetSlot = fxSlot ? engine.strips[i].fx : engine.strips[i].tone;
+                    if (p) {
+                        restoreState(*p, k, name);
+                        slotNames.set(k, name);
+                        targetSlot.set(std::move(p), engine.sr, engine.maxBlock);
+                        say("Plugin siap: " + name);
+                    } else {
+                        say("Plugin gagal: " + err);
+                    }
+                });
             return;
         }
         say("Plugin tidak ditemukan (pindai ulang)");
@@ -209,6 +231,7 @@ private:
         for (int i = 0; i < 4; ++i)
             for (int f = 0; f < 2; ++f) {
                 auto& slot = f ? engine.strips[i].fx : engine.strips[i].tone;
+                const ScopedLock slotLock(slot.cs);
                 if (!slot.p) continue;
                 MemoryBlock mb; slot.p->getStateInformation(mb);
                 auto* e = root.createNewChildElement("SLOT");
@@ -241,10 +264,17 @@ private:
     void closeEditor(int i, bool fxSlot) { for (int k = windows.size(); --k >= 0;) if (windows[k]->getName() == key(i, fxSlot)) windows.remove(k); }
     static String key(int i, bool fxSlot) { return String(i) + (fxSlot ? "fx" : "tone"); }
     void openEditor(int i, bool fxSlot) {
+        if (i < 0 || i >= 4) return;
         auto& slot = fxSlot ? engine.strips[i].fx : engine.strips[i].tone;
-        if (!slot.p || !slot.p->hasEditor()) return say("Plugin ini tidak punya jendela");
+        AudioProcessorEditor* editor = nullptr;
+        {
+            const ScopedLock slotLock(slot.cs);
+            if (!slot.p || !slot.p->hasEditor()) return say("Plugin ini tidak punya jendela");
+            editor = slot.p->createEditorIfNeeded();
+        }
+        if (editor == nullptr) return say("Jendela plugin tidak dapat dibuat");
         closeEditor(i, fxSlot);
-        auto* w = new PluginWindow(slot.p->createEditorIfNeeded(), key(i, fxSlot), [this, i, fxSlot] { closeEditor(i, fxSlot); });
+        auto* w = new PluginWindow(editor, key(i, fxSlot), [this, i, fxSlot] { closeEditor(i, fxSlot); });
         w->setName(key(i, fxSlot)); windows.add(w);
     }
 

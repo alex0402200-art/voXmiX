@@ -21,9 +21,20 @@ struct PluginSlot {
         const ScopedLock l(cs); p = std::move(np);
     }
     void prepare(double sr,int bs){ const ScopedLock l(cs); if(p){p->setPlayConfigDetails(2,2,sr,bs);p->prepareToPlay(sr,bs);} }
-    bool process(AudioBuffer<float>& b) {
-        const ScopedTryLock l(cs); if(!l.isLocked()||!p) return false;
-        MidiBuffer m; p->processBlock(b,m); return true;
+    // Proses dan pencampuran wet/dry dilakukan dalam satu lock.
+    // Jangan membaca slot.p dari luar lock: plugin dapat diganti dari UI.
+    bool processWet(AudioBuffer<float>& b, AudioBuffer<float>& dry, int n, float wet) {
+        const ScopedTryLock l(cs);
+        if (!l.isLocked() || !p) return false;
+        for (int c = 0; c < 2; ++c) dry.copyFrom(c, 0, b, c, 0, n);
+        MidiBuffer midi;
+        p->processBlock(b, midi);
+        wet = jlimit(0.0f, 1.0f, wet);
+        for (int c = 0; c < 2; ++c) {
+            b.applyGain(c, 0, n, wet);
+            b.addFrom(c, 0, dry, c, 0, n, 1.0f - wet);
+        }
+        return true;
     }
 };
 
@@ -33,9 +44,18 @@ struct InputTap : AudioIODeviceCallback {
     void audioDeviceAboutToStart(AudioIODevice*) override { fifo.reset(); }
     void audioDeviceStopped() override {}
     void audioDeviceIOCallbackWithContext(const float* const* in,int nIn,float* const* out,int nOut,int n,const AudioIODeviceCallbackContext&) override {
-        for(int c=0;c<nOut;++c) FloatVectorOperations::clear(out[c],n);
-        int s1,n1,s2,n2; fifo.prepareToWrite(n,s1,n1,s2,n2);
-        auto put=[&](int dst,int cnt,int off){ for(int c=0;c<2;++c){ if(nIn>0) ring.copyFrom(c,dst,in[jmin(c,nIn-1)]+off,cnt); else ring.clear(c,dst,cnt);} };
+        for (int c = 0; c < nOut; ++c)
+            if (out[c] != nullptr) FloatVectorOperations::clear(out[c], n);
+        int s1, n1, s2, n2; fifo.prepareToWrite(n, s1, n1, s2, n2);
+        auto put = [&](int dst, int cnt, int off) {
+            for (int c = 0; c < 2; ++c) {
+                const int inputChannel = nIn > 0 ? jmin(c, nIn - 1) : -1;
+                if (inputChannel >= 0 && in[inputChannel] != nullptr)
+                    ring.copyFrom(c, dst, in[inputChannel] + off, cnt);
+                else
+                    ring.clear(c, dst, cnt);
+            }
+        };
         if(n1>0) put(s1,n1,0);
         if(n2>0) put(s2,n2,n1);
         fifo.finishedWrite(n1+n2);
@@ -43,11 +63,20 @@ struct InputTap : AudioIODeviceCallback {
     void pull(AudioBuffer<float>& b,int n) {
         int avail=fifo.getNumReady();
         if(avail>n+2048){ int a,x,c,d; fifo.prepareToRead(avail-n-512,a,x,c,d); fifo.finishedRead(x+d); }
-        b.clear(0,n);
-        if(fifo.getNumReady()<n) return; // underrun -> hening
-        int s1,n1,s2,n2; fifo.prepareToRead(n,s1,n1,s2,n2);
-        for(int c=0;c<2;++c){ if(n1>0) b.copyFrom(c,0,ring,c,s1,n1); if(n2>0) b.copyFrom(c,n1,ring,c,s2,n2); }
-        fifo.finishedRead(n1+n2);
+        b.clear(0, 0, n);
+        b.clear(1, 0, n);
+        // Baca semua sampel yang tersedia. Jika terjadi underrun, bagian
+        // sisanya tetap nol (sudah di-clear di atas), tetapi sampel yang ada
+        // tetap dikonsumsi agar FIFO tidak terus tertinggal.
+        const int toRead = jmin(n, fifo.getNumReady());
+        if (toRead <= 0) return;
+        int s1, n1, s2, n2;
+        fifo.prepareToRead(toRead, s1, n1, s2, n2);
+        for (int c = 0; c < 2; ++c) {
+            if (n1 > 0) b.copyFrom(c, 0, ring, c, s1, n1);
+            if (n2 > 0) b.copyFrom(c, n1, ring, c, s2, n2);
+        }
+        fifo.finishedRead(n1 + n2);
     }
 };
 
@@ -98,7 +127,9 @@ struct Strip {
         if(p.compon){ comp.setThreshold(p.comp); comp.process(ctx); }
         if(p.fxon){
             float m=p.fxmix/100.f;
-            if(fx.p){ for(int c=0;c<2;++c) dry.copyFrom(c,0,b,c,0,n); if(fx.process(b)) for(int c=0;c<2;++c){ b.applyGain(c,0,n,m); b.addFrom(c,0,dry,c,0,n,1.f-m);} }
+            if (fx.processWet(b, dry, n, m)) {
+                // Plugin FX sudah memproses sinyal dan mencampur wet/dry.
+            }
             else if(p.fxtype==2){ float d=jlimit(1.f,90000.f,p.delay*(float)sr/1000.f); dly.setDelay(d);
                 for(int i=0;i<n;++i) for(int c=0;c<2;++c){ float x=b.getSample(c,i), w=dly.popSample(c,d); dly.pushSample(c,x+w*0.4f); b.setSample(c,i,x+w*m*0.6f); } }
             else if(p.fxtype==3){   // Reverb + Delay: tebal, 'nyes', ulangan beberapa tap lalu hilang
@@ -127,15 +158,30 @@ public:
     void setParams(const MixParams& m){ const ScopedLock l(pl); P=m; }
 
     void setFile(int i,const File& f){
-        if(auto* r=fmt.createReaderFor(f)){
-            auto s=std::make_unique<AudioFormatReaderSource>(r,true); s->setLooping(true);
-            strips[i].transport.stop(); strips[i].transport.setSource(nullptr);
-            strips[i].transport.setSource(s.get(),0,nullptr,r->sampleRate);
-            { const ScopedLock l(strips[i].fileLock); strips[i].fileSrc=std::move(s); }
-            strips[i].src=Strip::File; if(playing) strips[i].transport.start();
+        if (i < 0 || i >= 4 || !f.existsAsFile()) return;
+        if (auto* r = fmt.createReaderFor(f)) {
+            auto source = std::make_unique<AudioFormatReaderSource>(r, true);
+            source->setLooping(true);
+            auto& strip = strips[i];
+            // Audio callback juga memakai transport dan fileSrc; seluruh pergantian
+            // sumber harus berada di bawah lock yang sama.
+            const ScopedLock lock(strip.fileLock);
+            strip.transport.stop();
+            strip.transport.setSource(nullptr);
+            strip.fileSrc = std::move(source);
+            strip.transport.setSource(strip.fileSrc.get(), 0, nullptr, r->sampleRate);
+            strip.src.store(Strip::File);
+            if (playing.load()) strip.transport.start();
         }
     }
-    void setPlaying(bool on){ playing=on; for(auto& s:strips){ if(on&&s.fileSrc) s.transport.start(); else s.transport.stop(); } }
+    void setPlaying(bool on){
+        playing.store(on);
+        for (auto& strip : strips) {
+            const ScopedLock lock(strip.fileLock);
+            if (on && strip.fileSrc) strip.transport.start();
+            else strip.transport.stop();
+        }
+    }
 
     void audioDeviceAboutToStart(AudioIODevice* d) override {
         sr=d->getCurrentSampleRate(); maxBlock=jmax(64,d->getCurrentBufferSizeSamples());
@@ -144,15 +190,30 @@ public:
     }
     void audioDeviceStopped() override {}
     void audioDeviceIOCallbackWithContext(const float* const* in,int nIn,float* const* out,int nOut,int total,const AudioIODeviceCallbackContext&) override {
-        for(int c=0;c<nOut;++c) FloatVectorOperations::clear(out[c],total);
+        for (int c = 0; c < nOut; ++c)
+            if (out[c] != nullptr) FloatVectorOperations::clear(out[c], total);
         { const ScopedTryLock l(pl); if(l.isLocked()) cur=P; }
         bool anySolo=false; for(auto& s:cur.s) anySolo|=s.solo;
         for(int off=0; off<total; off+=maxBlock){
             int n=jmin(maxBlock,total-off); mix.clear(); pflBus.clear();
             for(int i=0;i<4;++i){
-                auto& p=cur.s[i]; auto& st=strips[i]; work.clear(0,n);
+                auto& p=cur.s[i]; auto& st=strips[i];
+                // Bersihkan kedua channel setiap blok agar sumber mono/off tidak
+                // meninggalkan sampel channel kanan dari blok sebelumnya.
+                work.clear(0, 0, n); work.clear(1, 0, n);
                 switch(st.src.load()){
-                    case Strip::Mic: if(nIn>0){ auto* x=in[jmin(i,nIn-1)]+off; work.copyFrom(0,0,x,n); work.copyFrom(1,0,x,n);} break;
+                    case Strip::Mic: {
+                        // Jangan menggandakan input terakhir ke strip berikutnya.
+                        // Jika perangkat hanya menyediakan 2 input, strip ke-3
+                        // harus tetap senyap sampai input perangkat yang sesuai tersedia.
+                        const int inputChannel = (i < nIn) ? i : -1;
+                        if (inputChannel >= 0 && in[inputChannel] != nullptr) {
+                            const auto* x = in[inputChannel] + off;
+                            work.copyFrom(0, 0, x, n);
+                            work.copyFrom(1, 0, x, n);
+                        }
+                        break;
+                    }
                     case Strip::Cable: tap.pull(work,n); break;
                     case Strip::Demo: if(playing){ for(int k=0;k<n;++k){ float v=0.05f*std::sin(st.phase); st.phase+=MathConstants<float>::twoPi*(220.f*(i+1))/(float)sr; if(st.phase>MathConstants<float>::twoPi) st.phase-=MathConstants<float>::twoPi; work.setSample(0,k,v);work.setSample(1,k,v);} } break;
                     case Strip::File: { const ScopedTryLock fl(st.fileLock); if(fl.isLocked()&&st.fileSrc){ AudioSourceChannelInfo ci(&work,0,n); st.transport.getNextAudioBlock(ci); } } break;
@@ -168,7 +229,9 @@ public:
             }
             float gl=cur.masterL<=-60?0:Decibels::decibelsToGain(cur.masterL), gr=cur.masterR<=-60?0:Decibels::decibelsToGain(cur.masterR);
             mix.applyGain(0,0,n,gl); mix.applyGain(1,0,n,gr); mix.addFrom(0,0,pflBus,0,0,n); mix.addFrom(1,0,pflBus,1,0,n);
-            for(int c=0;c<jmin(2,nOut);++c){ FloatVectorOperations::copy(out[c]+off,mix.getReadPointer(c),n); }
+            for (int c = 0; c < jmin(2, nOut); ++c)
+                if (out[c] != nullptr)
+                    FloatVectorOperations::copy(out[c] + off, mix.getReadPointer(c), n);
             float mL=mix.getMagnitude(0,0,n), mR=mix.getMagnitude(1,0,n);
             if(mL>peakL.load()) peakL=mL; if(mR>peakR.load()) peakR=mR;
         }
