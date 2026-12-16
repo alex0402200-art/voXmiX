@@ -28,7 +28,10 @@ struct PluginSlot {
         if (!l.isLocked() || !p) return false;
         for (int c = 0; c < 2; ++c) dry.copyFrom(c, 0, b, c, 0, n);
         MidiBuffer midi;
-        p->processBlock(b, midi);
+        // Buffer kerja berukuran maxBlock, tetapi hanya n sampel pertama yang valid.
+        // Beri plugin "jendela" n sampel saja agar tidak memproses sisa data lama.
+        AudioBuffer<float> view(b.getArrayOfWritePointers(), b.getNumChannels(), n);
+        p->processBlock(view, midi);
         wet = jlimit(0.0f, 1.0f, wet);
         for (int c = 0; c < 2; ++c) {
             b.applyGain(c, 0, n, wet);
@@ -153,7 +156,8 @@ struct Strip {
 
 class Engine : public AudioIODeviceCallback {
 public:
-    Engine(){ fmt.registerBasicFormats(); strips[3].src=Strip::Cable; }  // channel Musik default dari VB-Cable
+    Engine(){ fmt.registerBasicFormats(); strips[3].src=Strip::Cable; fileThread.startThread(); }  // channel Musik default dari VB-Cable
+    TimeSliceThread fileThread{"VoxMix file reader"};   // harus dideklarasikan sebelum strips (dihancurkan sesudahnya)
     Strip strips[4]; InputTap tap; AudioFormatManager fmt;
     std::atomic<float> peakL{0},peakR{0}; std::atomic<bool> playing{false};
     double sr=48000; int maxBlock=512;
@@ -171,7 +175,7 @@ public:
             strip.transport.stop();
             strip.transport.setSource(nullptr);
             strip.fileSrc = std::move(source);
-            strip.transport.setSource(strip.fileSrc.get(), 0, nullptr, r->sampleRate);
+            strip.transport.setSource(strip.fileSrc.get(), 32768, &fileThread, r->sampleRate);   // baca-depan di thread lain
             strip.src.store(Strip::File);
             if (playing.load()) strip.transport.start();
         }

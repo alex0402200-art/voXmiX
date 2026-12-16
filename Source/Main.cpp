@@ -42,6 +42,7 @@ public:
         mainMgr.initialise(2, 2, nullptr, true);
         mainMgr.addAudioCallback(&engine);
         cableMgr.initialise(2, 0, nullptr, true);
+        cableMgr.closeAudioDevice();   // jangan menyadap mic default; baru dibuka saat sumber musik dipilih
         cableMgr.addAudioCallback(&engine.tap);
         startTimerHz(30);
     }
@@ -177,9 +178,12 @@ private:
             lastIn = inV; lastOut = out; lastBuf = setup.bufferSize;
         }
         if (inM != lastCable) {
-            auto cs = cableMgr.getAudioDeviceSetup(); cs.inputDeviceName = inM; cs.outputDeviceName = {};
-            cs.useDefaultInputChannels = true; cs.useDefaultOutputChannels = false;
-            auto err = cableMgr.setAudioDeviceSetup(cs, true); if (err.isNotEmpty()) say("VB-Cable: " + err);
+            if (inM.isEmpty()) cableMgr.closeAudioDevice();   // belum ada Stereo Mix / VB-Cable: musik senyap
+            else {
+                auto cs = cableMgr.getAudioDeviceSetup(); cs.inputDeviceName = inM; cs.outputDeviceName = {};
+                cs.useDefaultInputChannels = true; cs.useDefaultOutputChannels = false;
+                auto err = cableMgr.setAudioDeviceSetup(cs, true); if (err.isNotEmpty()) say("VB-Cable: " + err);
+            }
             lastCable = inM;
         }
     }
@@ -215,6 +219,7 @@ private:
                     if (p) {
                         restoreState(*p, k, name);
                         slotNames.set(k, name);
+                        closeEditor(i, fxSlot);   // editor lama harus tutup sebelum plugin lamanya dibuang
                         targetSlot.set(std::move(p), engine.sr, engine.maxBlock);
                         say("Plugin siap: " + name);
                     } else {
@@ -231,8 +236,7 @@ private:
         for (int i = 0; i < 4; ++i)
             for (int f = 0; f < 2; ++f) {
                 auto& slot = f ? engine.strips[i].fx : engine.strips[i].tone;
-                const ScopedLock slotLock(slot.cs);
-                if (!slot.p) continue;
+                if (!slot.p) continue;   // slot hanya diubah dari thread UI; tidak perlu mengunci thread audio (menghindari putus-putus tiap 10 detik)
                 MemoryBlock mb; slot.p->getStateInformation(mb);
                 auto* e = root.createNewChildElement("SLOT");
                 e->setAttribute("key", key(i, f != 0)); e->setAttribute("name", slotNames.getValue(key(i, f != 0), slot.p->getName()));
@@ -265,17 +269,16 @@ private:
     static String key(int i, bool fxSlot) { return String(i) + (fxSlot ? "fx" : "tone"); }
     void openEditor(int i, bool fxSlot) {
         if (i < 0 || i >= 4) return;
+        const String wk = key(i, fxSlot);
+        // Jendela sudah terbuka: cukup tampilkan di depan. createEditorIfNeeded() mengembalikan
+        // editor yang SAMA; menutup jendela sesudahnya akan menghapus editor itu (crash).
+        for (auto* w : windows) if (w->getName() == wk) { w->toFront(true); return; }
+        // Slot hanya diubah dari thread UI (thread ini), jadi tidak perlu mengunci thread audio.
         auto& slot = fxSlot ? engine.strips[i].fx : engine.strips[i].tone;
-        AudioProcessorEditor* editor = nullptr;
-        {
-            const ScopedLock slotLock(slot.cs);
-            if (!slot.p || !slot.p->hasEditor()) return say("Plugin ini tidak punya jendela");
-            editor = slot.p->createEditorIfNeeded();
-        }
+        if (!slot.p || !slot.p->hasEditor()) return say("Plugin ini tidak punya jendela");
+        auto* editor = slot.p->createEditorIfNeeded();
         if (editor == nullptr) return say("Jendela plugin tidak dapat dibuat");
-        closeEditor(i, fxSlot);
-        auto* w = new PluginWindow(editor, key(i, fxSlot), [this, i, fxSlot] { closeEditor(i, fxSlot); });
-        w->setName(key(i, fxSlot)); windows.add(w);
+        windows.add(new PluginWindow(editor, wk, [this, i, fxSlot] { closeEditor(i, fxSlot); }));
     }
 
     // ---- meter ke UI
