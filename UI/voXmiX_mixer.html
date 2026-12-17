@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>voXmiX – Interactive Mixer</title>
 <style>
-*{box-sizing:border-box;margin:0;padding:0}
+*{box-sizing:border-box;margin:0;padding:0;forced-color-adjust:none}   /* tetap pakai warna desain walau Windows memakai tema kontras tinggi */
 [hidden]{display:none!important}
 html,body{touch-action:none;overscroll-behavior:none}
 body{background:#101414;color:#f4f6f6;font-family:"Roboto Condensed","Arial Narrow",Arial,sans-serif;display:flex;justify-content:center;align-items:center;height:100vh;overflow:hidden;padding:10px;user-select:none;-webkit-user-select:none}
@@ -118,11 +118,11 @@ const KNOBS={
  level:['Level',0,100,75,1,v=>v+'%']};
 /* printed value line under a knob: [centre x, centre y] */
 const VAL={high:[366,301],mid:[518,301],low:[670,301],comp:[367,545],gate:[521,545],rtime:[369,853],delay:[522,853],fxmix:[671,853]};
-const IDS=['1','2','3','music'],MENU=['1','music'],NAMES={1:'Channel 1',2:'Channel 2',3:'Channel 3',music:'Musik'};
+const IDS=['1','music'],MENU=IDS,NAMES={1:'Channel 1',music:'Musik'};
 const FADERS={ch:'Fader channel',music:'Musik',masterL:'Master L',masterR:'Master R'};
 const TOGGLES={pad:false,mute:false,solo:false,pfl:false,chon:true,eqon:true,compon:false,gateon:false,fxon:true,hpf:false};
-const strip=id=>({k:Object.fromEntries(Object.entries(KNOBS).map(([n,d])=>[n,d[3]])),t:{...TOGGLES,fxon:id!='music',chon:id=='1'||id=='music'},e7:[0,0,0,0,0,0,0],e7on:true,fxtype:'hall',preset:'default',plugin:null,fxplug:null});
-const defaults=()=>({c:Object.fromEntries(IDS.map(i=>[i,strip(i)])),f:{1:0,2:0,3:0,music:0,masterL:0,masterR:0}});
+const strip=id=>({k:Object.fromEntries(Object.entries(KNOBS).map(([n,d])=>[n,d[3]])),t:{...TOGGLES,fxon:id!='music'},e7:[0,0,0,0,0,0,0],e7on:true,fxtype:'hall',preset:'default'});
+const defaults=()=>({c:Object.fromEntries(IDS.map(i=>[i,strip(i)])),f:{1:0,music:0,masterL:0,masterR:0},plugin:null,fxplug:null});   /* plugin & plugin efek: satu untuk semua channel */
 let S=defaults(),sel='1',talking=false;
 const C=()=>S.c[sel], fkey=n=>n=='ch'?sel:n;
 const draw=[];
@@ -197,7 +197,7 @@ const fxName=put(el('div','patch'),320,652,215,29),prName=put(el('div','patch'),
 fxName.style.fontSize=26/W*100+'cqw';prName.style.fontSize=21/W*100+'cqw';
 function names(){
   for(const [box,sel,def,bg] of [[fxName,$('#fxtype'),'hall','#0a0c0c'],[prName,$('#preset'),'default','#101213']]){
-    const fp=box==fxName&&C().fxplug,c=fp||sel.value!=def;box.textContent=fp||(c?sel.selectedOptions[0].text:'');box.style.background=c?bg:'transparent';box.style.overflow='hidden';
+    const fp=box==fxName&&S.fxplug,c=fp||sel.value!=def;box.textContent=fp||(c?sel.selectedOptions[0].text:'');box.style.background=c?bg:'transparent';box.style.overflow='hidden';
   }
 }
 function refresh(){if(eq7&&!eq7.hidden)eqSync();
@@ -258,7 +258,6 @@ let saveT;
 const saveLast=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{
   localStorage.setItem('voxmix-last-1',JSON.stringify({v:1,S,sel,src:Object.fromEntries(IDS.map(i=>[i,src[i].type]))}))}catch(e){}},300)};
 function apply(){
-  S.c['2'].t.chon=false;S.c['3'].t.chon=false;   /* channel 2 & 3 dimatikan */
   saveLast();
   if(NATIVE)send({type:'state',S,talking});
   if(!N||NATIVE)return;
@@ -304,7 +303,7 @@ function meterLoop(){
 }
 
 /* ---------- sources: each channel has its own ---------- */
-const src=Object.fromEntries(IDS.map(i=>[i,{type:i=='1'?'mic':(i=='2'||i=='3')?'off':'demo'}]));
+const src=Object.fromEntries(IDS.map(i=>[i,{type:i=='1'?'mic':'demo'}]));
 let demoT,step=0,next=0,fileFor='1';
 function tone(dest,t,freq,dur,type,vol){
   const o=ac.createOscillator(),e=ac.createGain();o.type=type;o.frequency.value=freq;
@@ -317,8 +316,6 @@ function demoTick(){
   while(next<ac.currentTime+.15){
     const i=step%16,bar=(step>>4)%4;
     if(demo('1')&&mel[i])tone(N.s[1].in,next,mel[i],.3,'sawtooth',.16);
-    if(demo('2')&&i%8==0)chords[bar].forEach(f=>tone(N.s[2].in,next,f,1.6,'triangle',.07));
-    if(demo('3')&&(i==6||i==14))tone(N.s[3].in,next,i==6?1047:784,.5,'sine',.1);
     if(demo('music')){
       const d=N.s.music.in;
       if(i%4==0)tone(d,next,60,.18,'sine',.2);
@@ -434,7 +431,7 @@ popButton(chbtn,()=>[
 function selectRows(sel_){return [...sel_.options].map(o=>[o.text,o.value==sel_.value,()=>{sel_.value=o.value;sel_.dispatchEvent(new Event('change'))}])}
 for(const [id,label,x,y,w,h] of [['preset','Preset',971,15,131,59],['fxtype','Jenis efek',310,642,267,48]]){
   const s=$('#'+id);s.tabIndex=-1;s.setAttribute('aria-hidden',true);
-  popButton(button('btn-'+id,label,x,y,w,h),()=>id=='fxtype'?[...selectRows(s).map(r=>[r[0],r[1]&&!C().fxplug,r[2]]),'-','Plugin efek',...PLUGS.map(n=>[n,C().fxplug==n,()=>setFxPlug(n)]),...(C().fxplug?[['Buka jendela plugin',false,()=>send({type:'openPlugin',ch:sel,slot:'fx'})]]:[])]:selectRows(s));
+  popButton(button('btn-'+id,label,x,y,w,h),()=>id=='fxtype'?[...selectRows(s).map(r=>[r[0],r[1]&&!S.fxplug,r[2]]),'-','Plugin efek (semua channel)',...PLUGS.map(n=>[n,S.fxplug==n,()=>setFxPlug(n)]),...(S.fxplug?[['Buka jendela plugin',false,()=>send({type:'openPlugin',slot:'fx'})]]:[])]:selectRows(s));
 }
 popButton(button('busb','USB: sumber musik',895,1171,97,59),()=>[
   ['Pilih audio…',src.music.type=='file',()=>useSource('music','file')],
@@ -465,15 +462,15 @@ btalk.onpointerup=btalk.onpointercancel=()=>talk(false);
 button('bsave','Simpan scene',542,1171,148,57).onclick=()=>{try{localStorage.setItem('voxmix-scene-4',JSON.stringify(S));say('Scene disimpan')}catch(e){say('Gagal menyimpan')}};
 button('bload','Muat scene',697,1171,150,57).onclick=()=>{
   try{const s=JSON.parse(localStorage.getItem('voxmix-scene-4'));if(!s)return say('Belum ada scene');
-    const d=defaults();for(const i of IDS){const a=s.c&&s.c[i];if(a)d.c[i]={...d.c[i],...a,k:{...d.c[i].k,...a.k},t:{...d.c[i].t,...a.t}}}Object.assign(d.f,s.f);S=d;refresh();say('Scene dimuat')}
+    const d=defaults();for(const i of IDS){const a=s.c&&s.c[i];if(a)d.c[i]={...d.c[i],...a,k:{...d.c[i].k,...a.k},t:{...d.c[i].t,...a.t}}}Object.assign(d.f,s.f);d.plugin=s.plugin||null;d.fxplug=s.fxplug||null;S=d;refresh();pushPlugs();say('Scene dimuat')}
   catch(e){say('Scene rusak')}
 };
 const PRESETS={default:{},
   vokal:{k:{high:3,mid:2,low:-3,comp:-22,fxmix:30,rtime:2},t:{compon:true,hpf:true}},
   podcast:{k:{mid:2,low:-2,comp:-28,gate:-48},t:{compon:true,gateon:true,hpf:true,fxon:false}},
   karaoke:{k:{high:2,fxmix:75,rtime:2.5,delay:280}}};
-$('#preset').onchange=e=>{const p=PRESETS[e.target.value],d=strip(sel);d.plugin=C().plugin;d.fxplug=C().fxplug;Object.assign(d.k,p.k);Object.assign(d.t,p.t);d.preset=e.target.value;S.c[sel]=d;refresh();say(NAMES[sel]+' · '+e.target.selectedOptions[0].text)};
-$('#fxtype').onchange=e=>{const had=C().fxplug;C().fxtype=e.target.value;C().fxplug=null;if(had)send({type:'fxplugin',ch:sel,name:null});names();apply();say(e.target.selectedOptions[0].text)};
+$('#preset').onchange=e=>{const p=PRESETS[e.target.value],d=strip(sel);Object.assign(d.k,p.k);Object.assign(d.t,p.t);d.preset=e.target.value;S.c[sel]=d;refresh();say(NAMES[sel]+' · '+e.target.selectedOptions[0].text)};
+$('#fxtype').onchange=e=>{C().fxtype=e.target.value;S.fxplug=null;pushPlugs();names();apply();say(e.target.selectedOptions[0].text)};   /* efek bawaan dipilih -> plugin efek dilepas di mesin juga */
 var eq7=document.createElement('div');eq7.id='eq7';eq7.hidden=true;
 eq7.innerHTML='<div class="eh"><div class="lg">Vo<b>x</b>Mi<b>x</b></div><div class="sp"></div><div class="hd" id="eqt"></div><button id="eqp" class="pw act" aria-pressed="true"><i class="l7"></i><span>EQ</span></button></div><div class="ea"><div class="sc"><span style="top:7.2%">+12</span><span style="top:28.6%">+6</span><span style="top:50%">0</span><span style="top:71.4%">-6</span><span style="top:92.8%">-12</span></div>'+['63Hz','160Hz','400Hz','1KHz','2.5KHz','6.3KHz','16KHz'].map((f,i)=>'<div class="bd"><div class="tw"><input type="range" min="-12" max="12" step="0.5" value="0" data-i="'+i+'" aria-label="'+f+'"></div><div class="fq">'+f+'</div><div class="ro">0.0 dB</div></div>').join('')+'</div><div class="ef"><span id="eqs">EQUALIZER ON</span><span><button id="eqr">Rata</button><button id="eqx">Tutup</button></span></div>';
 $('#mixer').appendChild(eq7);
@@ -490,9 +487,15 @@ const pgl=put(el('div','patch'),61,134,60,24);
 pgl.textContent='+PG';pgl.style.cssText+=';background:linear-gradient(#2e302f,#262827);color:#fff;font-size:'+26/W*100+'cqw';
 const pg=button('b-pg','Plugin channel',46,123,89,45);pg.setAttribute('aria-haspopup','menu');
 let PLUGS=['Contoh: Vocal EQ','Contoh: De-esser','Contoh: Reverb Plate','Contoh: Compressor 1176'];
-function setPlug(n){C().plugin=n;refresh();say(NAMES[sel]+(n?': plugin '+n:': tanpa plugin'));send({type:'plugin',ch:sel,name:n})}
-pg.onclick=()=>anchor==pg?closePop():openPop(pg,['Plugin '+NAMES[sel]+' (preview)',...PLUGS.map(n=>[n,C().plugin==n,()=>setPlug(n)]),'-',['Tanpa plugin',!C().plugin,()=>setPlug(null)],...(C().plugin?[['Buka jendela plugin',false,()=>send({type:'openPlugin',ch:sel,slot:'tone'})]]:[]),['Pindai ulang plugin',false,()=>send({type:'scanPlugins'})]]);
-draw.push(()=>{const on=!!C().plugin;pg.classList.toggle('on',on);pg.setAttribute('aria-pressed',on);pgl.style.color=on?'#9dff9f':'#fff'});
+/* plugin tone & plugin efek: satu pilihan untuk semua channel (tiap channel punya salinan sendiri di mesin) */
+const hostPlug={t:null,f:null};
+function pushPlugs(){   /* kirim ke mesin hanya kalau pilihannya berubah */
+  if(S.plugin!==hostPlug.t){hostPlug.t=S.plugin;send({type:'plugin',name:S.plugin})}
+  if(S.fxplug!==hostPlug.f){hostPlug.f=S.fxplug;send({type:'fxplugin',name:S.fxplug})}
+}
+function setPlug(n){S.plugin=n;refresh();say(n?'Plugin tone (semua channel): '+n:'Tanpa plugin tone');pushPlugs()}
+pg.onclick=()=>anchor==pg?closePop():openPop(pg,['Plugin tone (semua channel)',...PLUGS.map(n=>[n,S.plugin==n,()=>setPlug(n)]),'-',['Tanpa plugin',!S.plugin,()=>setPlug(null)],...(S.plugin?[['Buka jendela plugin',false,()=>send({type:'openPlugin',slot:'tone'})]]:[]),['Pindai ulang plugin',false,()=>send({type:'scanPlugins'})]]);
+draw.push(()=>{const on=!!S.plugin;pg.classList.toggle('on',on);pg.setAttribute('aria-pressed',on);pgl.style.color=on?'#9dff9f':'#fff'});
 /* setelan audio */
 const warn=()=>{const o=$('#s-out').selectedOptions[0],eo=ST.out||AUTO.out;
   $('#s-warn').textContent=o&&/cable input/i.test(o.text)?'Awas: output ke CABLE Input membuat suara berputar (feedback).':
@@ -558,12 +561,13 @@ $('#s-close').onclick=()=>$('#set').close();
 /* cegah zoom tidak sengaja (cubit 2 jari di touchpad / Ctrl+scroll / Ctrl +/-) */
 addEventListener('wheel',e=>{if(e.ctrlKey)e.preventDefault()},{passive:false});
 addEventListener('keydown',e=>{if(e.ctrlKey&&/^[-+=0]$/.test(e.key))e.preventDefault()});
-function setFxPlug(n){C().fxplug=n;refresh();say(NAMES[sel]+': efek '+n);send({type:'fxplugin',ch:sel,name:n})}
+function setFxPlug(n){S.fxplug=n;refresh();say('Plugin efek (semua channel): '+n);pushPlugs()}
 function onHost(m){
   if(m.type=='devices')setDevices(m.inputs,m.outputs);
   if(m.type=='plugins'){PLUGS=m.list;restorePlugs()}
   if(m.type=='meters'){hostPk[0]=m.l;hostPk[1]=m.r}
   if(m.type=='say')say(m.text)
+  if(m.type=='plugfail'){if(m.slot=='fx'){S.fxplug=null;hostPlug.f=null}else{S.plugin=null;hostPlug.t=null}refresh()}   /* mesin gagal memuat: samakan tampilan */
 }
 /* ---------- pulihkan pengaturan terakhir ---------- */
 let lastSrc={},plugsDone=false;
@@ -575,6 +579,8 @@ let lastSrc={},plugsDone=false;
       if(t[k]&&typeof t[k]=='object'&&o[k]&&typeof o[k]=='object')merge(t[k],o[k]);
       else if(t[k]===null||typeof t[k]==typeof o[k])t[k]=o[k]}};
     merge(S,d.S);
+    if(S.plugin==null&&d.S.c)S.plugin=(d.S.c['1']&&d.S.c['1'].plugin)||(d.S.c.music&&d.S.c.music.plugin)||null;   /* format lama: plugin per channel */
+    if(S.fxplug==null&&d.S.c)S.fxplug=(d.S.c['1']&&d.S.c['1'].fxplug)||(d.S.c.music&&d.S.c.music.fxplug)||null;
     if(MENU.includes(d.sel))sel=d.sel;
     lastSrc=d.src||{};
     if(lastSrc.music)autoCable=1;   /* hormati pilihan sumber musik terakhir */
@@ -582,13 +588,12 @@ let lastSrc={},plugsDone=false;
 })();
 function restorePlugs(){
   if(plugsDone||!PLUGS.length)return;plugsDone=true;
-  for(const id of IDS){const c=S.c[id];
-    if(c.plugin){if(PLUGS.includes(c.plugin))send({type:'plugin',ch:id,name:c.plugin});else c.plugin=null}
-    if(c.fxplug){if(PLUGS.includes(c.fxplug))send({type:'fxplugin',ch:id,name:c.fxplug});else c.fxplug=null}}
-  refresh();
+  if(S.plugin&&!PLUGS.includes(S.plugin))S.plugin=null;
+  if(S.fxplug&&!PLUGS.includes(S.fxplug))S.fxplug=null;
+  pushPlugs();refresh();
 }
 if(NATIVE){window.__JUCE__.backend.addEventListener('host',onHost);meterLoop();send({type:'ready'});send({type:'settings',ST});apply();
-  useSource('1','mic');useSource('music','cable');useSource('2','off');useSource('3','off')}
+  useSource('1','mic');useSource('music','cable')}
 button('bhelp','Setelan audio',890,15,65,59).onclick=()=>{scan(false);lat();$('#set').showModal()};
 button('bx','Hentikan suara',1165,23,41,43).onclick=()=>{IDS.forEach(i=>{release(i);if(/^(mic|cable)$/.test(src[i].type))src[i].type='demo'});if(ac)play(false)};
 refresh();
