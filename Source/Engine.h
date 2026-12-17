@@ -4,6 +4,8 @@
 #include <juce_dsp/juce_dsp.h>
 using namespace juce;
 
+inline constexpr int kStrips = 2;   // 0 = Mic (channel 1), 1 = Musik
+
 // Parameter satu channel (disalin dari state UI)
 struct StripParams {
     float gain=0,pan=0,high=0,mid=0,low=0,comp=-40,gate=-60,rtime=1.8f,delay=420,fxmix=60,level=75,fader=0;
@@ -11,18 +13,31 @@ struct StripParams {
     int fxtype=0; // 0 hall, 1 room, 2 echo
     float e7[7]={0,0,0,0,0,0,0}; bool e7on=true;   // EQ 7 band: 63, 160, 400, 1k, 2.5k, 6.3k, 16k Hz (dB)
 };
-struct MixParams { StripParams s[4]; float masterL=0,masterR=0; bool talking=false; };
+struct MixParams { StripParams s[kStrips]; float masterL=0,masterR=0; bool talking=false; };
 
-// Satu slot plugin VST3 (tone atau efek)
+// Satu slot plugin VST3 (tone atau efek) milik satu channel
 struct PluginSlot {
     CriticalSection cs; std::unique_ptr<AudioPluginInstance> p;
+
+    // Plugin harus punya input dan output, dan bisa diatur ke stereo (2 masuk, 2 keluar).
+    static bool stereoOk(AudioPluginInstance& pl) {
+        if (pl.getBusCount(true) < 1 || pl.getBusCount(false) < 1) return false;   // instrumen / tanpa input tidak dipakai
+        auto layout = pl.getBusesLayout();
+        layout.getChannelSet(true, 0)  = AudioChannelSet::stereo();
+        layout.getChannelSet(false, 0) = AudioChannelSet::stereo();
+        return pl.setBusesLayout(layout);
+    }
+    // Ganti plugin: siapkan yang baru di luar lock, tukar di dalam lock, buang yang lama di luar lock
+    // (membuang plugin saat lock dipegang bisa menahan thread audio).
     void set(std::unique_ptr<AudioPluginInstance> np, double sr, int bs) {
         if (np) { np->setPlayConfigDetails(2,2,sr,bs); np->prepareToPlay(sr,bs); }
-        const ScopedLock l(cs); p = std::move(np);
+        std::unique_ptr<AudioPluginInstance> old;
+        { const ScopedLock l(cs); old = std::move(p); p = std::move(np); }
+        if (old) old->releaseResources();
     }
     void prepare(double sr,int bs){ const ScopedLock l(cs); if(p){p->setPlayConfigDetails(2,2,sr,bs);p->prepareToPlay(sr,bs);} }
     // Proses dan pencampuran wet/dry dilakukan dalam satu lock.
-    // Jangan membaca slot.p dari luar lock: plugin dapat diganti dari UI.
+    // Jangan membaca slot.p dari thread audio di luar lock: plugin dapat diganti dari UI.
     bool processWet(AudioBuffer<float>& b, AudioBuffer<float>& dry, int n, float wet) {
         const ScopedTryLock l(cs);
         if (!l.isLocked() || !p) return false;
@@ -156,15 +171,15 @@ struct Strip {
 
 class Engine : public AudioIODeviceCallback {
 public:
-    Engine(){ fmt.registerBasicFormats(); strips[3].src=Strip::Cable; fileThread.startThread(); }  // channel Musik default dari VB-Cable
+    Engine(){ fmt.registerBasicFormats(); strips[1].src=Strip::Cable; fileThread.startThread(); }  // channel Musik (strip 1) default dari VB-Cable
     TimeSliceThread fileThread{"VoxMix file reader"};   // harus dideklarasikan sebelum strips (dihancurkan sesudahnya)
-    Strip strips[4]; InputTap tap; AudioFormatManager fmt;
+    Strip strips[kStrips]; InputTap tap; AudioFormatManager fmt;
     std::atomic<float> peakL{0},peakR{0}; std::atomic<bool> playing{false};
     double sr=48000; int maxBlock=512;
     void setParams(const MixParams& m){ const ScopedLock l(pl); P=m; }
 
     void setFile(int i,const File& f){
-        if (i < 0 || i >= 4 || !f.existsAsFile()) return;
+        if (i < 0 || i >= kStrips || !f.existsAsFile()) return;
         if (auto* r = fmt.createReaderFor(f)) {
             auto source = std::make_unique<AudioFormatReaderSource>(r, true);
             source->setLooping(true);
@@ -202,16 +217,14 @@ public:
         bool anySolo=false; for(auto& s:cur.s) anySolo|=s.solo;
         for(int off=0; off<total; off+=maxBlock){
             int n=jmin(maxBlock,total-off); mix.clear(); pflBus.clear();
-            for(int i=0;i<4;++i){
+            for(int i=0;i<kStrips;++i){
                 auto& p=cur.s[i]; auto& st=strips[i];
                 // Bersihkan kedua channel setiap blok agar sumber mono/off tidak
                 // meninggalkan sampel channel kanan dari blok sebelumnya.
                 work.clear(0, 0, n); work.clear(1, 0, n);
                 switch(st.src.load()){
                     case Strip::Mic: {
-                        // Jangan menggandakan input terakhir ke strip berikutnya.
-                        // Jika perangkat hanya menyediakan 2 input, strip ke-3
-                        // harus tetap senyap sampai input perangkat yang sesuai tersedia.
+                        // Strip i memakai input perangkat ke-i; tidak ada input yang digandakan.
                         const int inputChannel = (i < nIn) ? i : -1;
                         if (inputChannel >= 0 && in[inputChannel] != nullptr) {
                             const auto* x = in[inputChannel] + off;
@@ -229,7 +242,7 @@ public:
                 bool active=p.chon&&!p.mute&&(!anySolo||p.solo);
                 if(p.pfl) for(int c=0;c<2;++c) pflBus.addFrom(c,0,work,c,0,n);
                 if(!active) continue;
-                float fg=p.fader<=-60.f?0.f:Decibels::decibelsToGain(p.fader); if(i==3&&cur.talking) fg*=0.18f;
+                float fg=p.fader<=-60.f?0.f:Decibels::decibelsToGain(p.fader); if(i==1&&cur.talking) fg*=0.18f;   // talkback menurunkan channel Musik
                 float a=(jlimit(-100.f,100.f,p.pan)+100.f)/200.f*MathConstants<float>::halfPi;
                 mix.addFrom(0,0,work,0,0,n,fg*std::cos(a)*1.4142f); mix.addFrom(1,0,work,1,0,n,fg*std::sin(a)*1.4142f);
             }

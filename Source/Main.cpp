@@ -4,11 +4,25 @@
 
 //==============================================================================
 struct PluginWindow : DocumentWindow {
-    PluginWindow(AudioProcessorEditor* e,const String& n,std::function<void()> onClose)
-        : DocumentWindow(n,Colours::black,DocumentWindow::closeButton), cb(std::move(onClose)) {
+    PluginWindow(AudioProcessorEditor* e, const String& windowId, const String& title, std::function<void()> onClose)
+        : DocumentWindow(title, Colours::black, DocumentWindow::closeButton), id(windowId), cb(std::move(onClose)) {
         setUsingNativeTitleBar(true); setContentOwned(e,true); setVisible(true); centreWithSize(getWidth(),getHeight()); }
     void closeButtonPressed() override { auto f = cb; MessageManager::callAsync(f); }   // tutup setelah event selesai, aman dari hapus diri sendiri
+    String id;
     std::function<void()> cb;
+};
+
+// Meneruskan perubahan parameter dari plugin "utama" (yang jendelanya dibuka) ke salinannya di channel lain,
+// sehingga satu pengaturan plugin berlaku untuk semua channel. Satu arah saja, jadi tidak ada putaran balik.
+struct ParamMirror : AudioProcessorListener {
+    ParamMirror(AudioProcessor& m, AudioProcessor& f) : master(m), follower(f) { master.addListener(this); }
+    ~ParamMirror() override { master.removeListener(this); }
+    void audioProcessorParameterChanged(AudioProcessor*, int index, float value) override {
+        auto& ps = follower.getParameters();
+        if (isPositiveAndBelow(index, ps.size())) ps[index]->setValue(value);
+    }
+    void audioProcessorChanged(AudioProcessor*, const ChangeDetails&) override {}
+    AudioProcessor& master; AudioProcessor& follower;
 };
 
 //==============================================================================
@@ -37,7 +51,7 @@ public:
         addAndMakeVisible(web);
         web.goToURL(WebBrowserComponent::getResourceProviderRoot());
         pluginFmt.addDefaultFormats();
-        savedPlugins = parseXML(dataDir().getChildFile("plugins.xml"));
+        savedPlugins = parseXML(dataDir().getChildFile("plugins.xml")); migrateSaved();
         setSize(720, 758);
         mainMgr.initialise(2, 2, nullptr, true);
         mainMgr.addAudioCallback(&engine);
@@ -48,6 +62,7 @@ public:
     }
     ~MainComponent() override {
         stopThread(5000); stopTimer(); savePluginStates(); windows.clear();
+        for (auto& m : mirror) m.reset();   // lepas pendengar sebelum plugin dibuang
         cableMgr.removeAudioCallback(&engine.tap); mainMgr.removeAudioCallback(&engine);
         for (auto& s : engine.strips) { s.tone.set(nullptr, 48000, 512); s.fx.set(nullptr, 48000, 512); }
     }
@@ -57,11 +72,10 @@ private:
     void emit(const DynamicObject::Ptr& o) { web.emitEventIfBrowserIsVisible("host", var(o.get())); }
     void say(const String& t) { auto* o = new DynamicObject(); o->setProperty("type", "say"); o->setProperty("text", t); emit(o); }
 
+    // channel UI -> indeks strip: "1" (mic) = 0, "music" = 1
     static int chIndex(const var& v) {
         const auto s = v.toString();
-        if (s == "music") return 3;
-        const int channel = s.getIntValue();
-        return (channel >= 1 && channel <= 3) ? channel - 1 : -1;
+        return s == "music" ? 1 : s == "1" ? 0 : -1;
     }
 
     void onMsg(const var& v) {
@@ -73,17 +87,17 @@ private:
         else if (t == "getDevices")  sendDevices();
         else if (t == "ready")       { sendDevices(); if (!isThreadRunning() && plugins.isEmpty()) startThread(); else sendPlugins(); }
         else if (t == "scanPlugins") { if (!isThreadRunning()) startThread(); }
-        else if (t == "plugin")      loadPlugin(chIndex(v["ch"]), false, v["name"].toString());
-        else if (t == "fxplugin")    loadPlugin(chIndex(v["ch"]), true,  v["name"].toString());
-        else if (t == "openPlugin")  openEditor(chIndex(v["ch"]), v["slot"].toString() == "fx");
+        else if (t == "plugin")      loadPlugin(0, v["name"].toString());    // plugin tone: satu untuk semua channel
+        else if (t == "fxplugin")    loadPlugin(1, v["name"].toString());    // plugin efek vokal: satu untuk semua channel
+        else if (t == "openPlugin")  openEditor(v["slot"].toString() == "fx" ? 1 : 0);
         else if (t == "youtube")     openYouTube();
     }
 
     // ---- state dari UI -> engine
     void applyState(const var& v) {
-        static const char* ids[] = { "1", "2", "3", "music" };
+        static const char* ids[] = { "1", "music" };
         auto c = v["S"]["c"]; auto f = v["S"]["f"]; MixParams m;
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < kStrips; ++i) {
             auto s = c[ids[i]]; auto k = s["k"]; auto tg = s["t"]; auto& p = m.s[i];
             p.gain = (float)(double) k["gain"]; p.pan = (float)(double) k["pan"]; p.high = (float)(double) k["high"];
             p.mid = (float)(double) k["mid"]; p.low = (float)(double) k["low"]; p.comp = (float)(double) k["comp"];
@@ -101,7 +115,7 @@ private:
     }
 
     void setSource(int i, const String& kind) {
-        if (i < 0 || i >= 4) return;
+        if (i < 0 || i >= kStrips) return;
         if (kind == "file") {
             chooser = std::make_unique<FileChooser>("Pilih file audio", File(), "*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.aiff");
             chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
@@ -203,50 +217,90 @@ private:
         for (auto& d : plugins) l.add(d.name);
         o->setProperty("list", l); emit(o);
     }
-    void loadPlugin(int i, bool fxSlot, const String& name) {
-        if (i < 0 || i >= 4) return;
-        auto& slot = fxSlot ? engine.strips[i].fx : engine.strips[i].tone;
-        closeEditor(i, fxSlot);
-        if (name.isEmpty() || name == "null") { forgetState(key(i, fxSlot)); slotNames.set(key(i, fxSlot), {}); slot.set(nullptr, engine.sr, engine.maxBlock); return; }
-        for (auto& d : plugins) if (d.name == name) {
-            const String k = key(i, fxSlot);
-            pluginFmt.createPluginInstanceAsync(d, engine.sr, engine.maxBlock,
-                [this, i, fxSlot, name, k](std::unique_ptr<AudioPluginInstance> p, const String& err) {
-                    // Ambil kembali slot dari indeks stabil. Jangan menangkap
-                    // variabel referensi lokal (&slot) yang masa hidupnya berakhir
-                    // saat fungsi loadPlugin selesai.
-                    auto& targetSlot = fxSlot ? engine.strips[i].fx : engine.strips[i].tone;
-                    if (p) {
-                        restoreState(*p, k, name);
-                        slotNames.set(k, name);
-                        closeEditor(i, fxSlot);   // editor lama harus tutup sebelum plugin lamanya dibuang
-                        targetSlot.set(std::move(p), engine.sr, engine.maxBlock);
-                        say("Plugin siap: " + name);
-                    } else {
-                        say("Plugin gagal: " + err);
-                    }
-                });
-            return;
-        }
-        say("Plugin tidak ditemukan (pindai ulang)");
+    // Satu pilihan plugin untuk SEMUA channel. slot: 0 = tone, 1 = efek vokal.
+    // Tiap channel tetap memegang salinan plugin-nya sendiri (plugin menyimpan keadaan audio di dalamnya,
+    // jadi satu instance tidak bisa dipakai dua sinyal sekaligus). Salinan mulai dengan setelan yang sama,
+    // dan perubahan di jendela plugin diteruskan ke semua salinan (ParamMirror).
+    using PluginList = std::vector<std::unique_ptr<AudioPluginInstance>>;
+    static String key(int slot) { return slot ? "fx" : "tone"; }
+    PluginSlot& slotOf(int strip, int slot) { return slot ? engine.strips[strip].fx : engine.strips[strip].tone; }
+
+    void loadPlugin(int slot, const String& name) {
+        const int seq = ++loadSeq[slot];          // pilihan baru membatalkan pemuatan lama yang belum selesai
+        mirror[slot].reset();
+        closeEditor(slot);
+        if (name.isEmpty() || name == "null") { unloadPlugin(slot); return; }
+        for (auto& d : plugins)
+            if (d.name == name) { createCopies(slot, d, name, seq, std::make_shared<MemoryBlock>(), std::make_shared<PluginList>()); return; }
+        failPlugin(slot, "Plugin tidak ditemukan (pindai ulang)");
     }
+    // Buat satu salinan per channel, berurutan. Salinan pertama = plugin utama (state tersimpan dipulihkan ke sini),
+    // salinan berikutnya menerima state yang sama. Baru setelah semuanya siap, dipasang sekaligus.
+    void createCopies(int slot, PluginDescription desc, String name, int seq, std::shared_ptr<MemoryBlock> st, std::shared_ptr<PluginList> inst) {
+        if (seq != loadSeq[slot]) return;
+        if ((int) inst->size() >= kStrips) { installPlugins(slot, name, *inst); return; }
+        pluginFmt.createPluginInstanceAsync(desc, engine.sr, engine.maxBlock,
+            [this, slot, desc, name, seq, st, inst](std::unique_ptr<AudioPluginInstance> p, const String& err) {
+                if (seq != loadSeq[slot]) return;                       // sudah ada pilihan yang lebih baru: buang ini
+                if (!p) return failPlugin(slot, "Plugin gagal: " + err);
+                if (!PluginSlot::stereoOk(*p)) return failPlugin(slot, "Plugin tidak mendukung stereo (2 masuk, 2 keluar)");
+                if (inst->empty()) { restoreState(*p, key(slot), name); MemoryBlock fresh; p->getStateInformation(fresh); *st = fresh; }
+                else if (st->getSize() > 0) p->setStateInformation(st->getData(), (int) st->getSize());
+                inst->push_back(std::move(p));
+                createCopies(slot, desc, name, seq, st, inst);
+            });
+    }
+    void installPlugins(int slot, const String& name, PluginList& inst) {
+        mirror[slot].reset();
+        closeEditor(slot);                                              // editor lama harus tutup sebelum plugin lamanya dibuang
+        for (int i = 0; i < kStrips; ++i) slotOf(i, slot).set(std::move(inst[(size_t) i]), engine.sr, engine.maxBlock);
+        slotNames.set(key(slot), name);
+        if (slotOf(0, slot).p != nullptr && slotOf(1, slot).p != nullptr)
+            mirror[slot] = std::make_unique<ParamMirror>(*slotOf(0, slot).p, *slotOf(1, slot).p);
+        say("Plugin siap (semua channel): " + name);
+    }
+    void unloadPlugin(int slot) {
+        forgetState(key(slot)); slotNames.set(key(slot), {});
+        for (int i = 0; i < kStrips; ++i) slotOf(i, slot).set(nullptr, engine.sr, engine.maxBlock);
+    }
+    // Gagal memuat: bongkar juga plugin lama, supaya mesin dan UI tetap sama (UI diberi tahu lewat "plugfail")
+    void failPlugin(int slot, const String& msg) {
+        mirror[slot].reset(); closeEditor(slot); unloadPlugin(slot);
+        say(msg);
+        auto* o = new DynamicObject(); o->setProperty("type", "plugfail"); o->setProperty("slot", slot ? "fx" : "tone"); emit(o);
+    }
+
     // ---- simpan / pulihkan pengaturan di dalam plugin (knob plugin, preset, dll)
     void savePluginStates() {
         XmlElement root("PLUGINS"); StringArray live;
-        for (int i = 0; i < 4; ++i)
-            for (int f = 0; f < 2; ++f) {
-                auto& slot = f ? engine.strips[i].fx : engine.strips[i].tone;
-                if (!slot.p) continue;   // slot hanya diubah dari thread UI; tidak perlu mengunci thread audio (menghindari putus-putus tiap 10 detik)
-                MemoryBlock mb; slot.p->getStateInformation(mb);
-                auto* e = root.createNewChildElement("SLOT");
-                e->setAttribute("key", key(i, f != 0)); e->setAttribute("name", slotNames.getValue(key(i, f != 0), slot.p->getName()));
-                e->setAttribute("data", mb.toBase64Encoding());
-                live.add(key(i, f != 0));
-            }
+        for (int s = 0; s < 2; ++s) {
+            auto& slot = slotOf(0, s);   // slot hanya diubah dari thread UI; tidak perlu mengunci thread audio
+            if (!slot.p) continue;
+            MemoryBlock mb; slot.p->getStateInformation(mb);
+            auto* e = root.createNewChildElement("SLOT");
+            e->setAttribute("key", key(s)); e->setAttribute("name", slotNames.getValue(key(s), slot.p->getName()));
+            e->setAttribute("data", mb.toBase64Encoding());
+            live.add(key(s));
+        }
         if (savedPlugins)   // simpan juga yang belum sempat dimuat (agar tidak hilang)
             for (auto* e : savedPlugins->getChildIterator())
                 if (!live.contains(e->getStringAttribute("key"))) root.addChildElement(new XmlElement(*e));
         root.writeTo(dataDir().getChildFile("plugins.xml"));
+    }
+    // Format lama menyimpan satu state per channel ("0tone", "3fx", ...); sekarang satu per jenis ("tone", "fx").
+    void migrateSaved() {
+        if (!savedPlugins) return;
+        StringArray have;
+        for (auto* e : savedPlugins->getChildWithTagNameIterator("SLOT")) have.add(e->getStringAttribute("key"));
+        for (int k = savedPlugins->getNumChildElements(); --k >= 0;) {
+            auto* e = savedPlugins->getChildElement(k);
+            if (e == nullptr) continue;
+            const auto kk = e->getStringAttribute("key");
+            if (kk == "tone" || kk == "fx") continue;
+            if (kk == "0tone" && !have.contains("tone")) e->setAttribute("key", "tone");
+            else if (kk == "0fx" && !have.contains("fx")) e->setAttribute("key", "fx");
+            else savedPlugins->removeChildElement(e, true);
+        }
     }
     void restoreState(AudioPluginInstance& p, const String& k, const String& name) {
         if (!savedPlugins) return;
@@ -265,20 +319,17 @@ private:
             if (e->getStringAttribute("key") == k) { savedPlugins->removeChildElement(e, true); return; }
     }
 
-    void closeEditor(int i, bool fxSlot) { for (int k = windows.size(); --k >= 0;) if (windows[k]->getName() == key(i, fxSlot)) windows.remove(k); }
-    static String key(int i, bool fxSlot) { return String(i) + (fxSlot ? "fx" : "tone"); }
-    void openEditor(int i, bool fxSlot) {
-        if (i < 0 || i >= 4) return;
-        const String wk = key(i, fxSlot);
+    void closeEditor(int slot) { for (int k = windows.size(); --k >= 0;) if (windows[k]->id == key(slot)) windows.remove(k); }
+    void openEditor(int slot) {
         // Jendela sudah terbuka: cukup tampilkan di depan. createEditorIfNeeded() mengembalikan
         // editor yang SAMA; menutup jendela sesudahnya akan menghapus editor itu (crash).
-        for (auto* w : windows) if (w->getName() == wk) { w->toFront(true); return; }
-        // Slot hanya diubah dari thread UI (thread ini), jadi tidak perlu mengunci thread audio.
-        auto& slot = fxSlot ? engine.strips[i].fx : engine.strips[i].tone;
-        if (!slot.p || !slot.p->hasEditor()) return say("Plugin ini tidak punya jendela");
-        auto* editor = slot.p->createEditorIfNeeded();
+        for (auto* w : windows) if (w->id == key(slot)) { w->toFront(true); return; }
+        auto& pl = slotOf(0, slot).p;   // jendela memegang plugin utama (channel 1); salinan lain mengikuti
+        if (!pl || !pl->hasEditor()) return say("Plugin ini tidak punya jendela");
+        auto* editor = pl->createEditorIfNeeded();
         if (editor == nullptr) return say("Jendela plugin tidak dapat dibuat");
-        windows.add(new PluginWindow(editor, wk, [this, i, fxSlot] { closeEditor(i, fxSlot); }));
+        const String title = String(slot ? "Efek vokal" : "Tone") + " (semua channel): " + slotNames.getValue(key(slot), pl->getName());
+        windows.add(new PluginWindow(editor, key(slot), title, [this, slot] { closeEditor(slot); }));
     }
 
     // ---- meter ke UI
@@ -299,6 +350,7 @@ private:
     Array<PluginDescription> plugins; OwnedArray<PluginWindow> windows; std::unique_ptr<FileChooser> chooser;
     String lastIn, lastOut, lastCable; int lastBuf = 0; std::unique_ptr<ChildProcess> ytProc;
     String lastSig; int tick = 0; std::unique_ptr<XmlElement> savedPlugins; StringPairArray slotNames;
+    std::unique_ptr<ParamMirror> mirror[2]; int loadSeq[2] = { 0, 0 };   // satu per jenis plugin (tone, efek)
     WebBrowserComponent web;
 };
 
