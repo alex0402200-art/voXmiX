@@ -75,10 +75,9 @@ dialog#set .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 </style>
 </head>
 <body>
-<main id="mixer"><div id="status" role="status">Tekan PLAY untuk mulai</div></main>
+<main id="mixer"><div id="status" role="status">Siap</div></main>
 <div id="toast"></div>
 <dialog id="help"><h3>Cara pakai</h3><ul>
-<li><b>PLAY</b>: putar / hentikan suara demo.</li>
 <li><b>Tombol CH ▼</b>: pilih Channel 1 (mikrofon) atau Musik (Stereo Mix / VB-Cable). Pakai headphone untuk mikrofon.</li>
 <li><b>Tombol YouTube</b>: buka YouTube di samping VoxMix.</li><li>SOLO hanya membunyikan channel itu. PFL mendengarkannya sebelum fader.</li>
 <li>Knob dan fader: arahkan kursor lalu scroll 2 jari di touchpad (atau roda mouse), atau tekan panah atas/bawah. Bisa juga tekan lalu geser atas/bawah. Klik ganda untuk reset.</li>
@@ -206,7 +205,7 @@ function refresh(){if(eq7&&!eq7.hidden)eqSync();
 }
 
 /* ---------- audio ---------- */
-let ac,N,playing=false,gateT,meterOn=0;
+let ac,N,gateT,meterOn=0;
 const LAT=[[64,'Ultra rendah'],[128,'Sangat rendah'],[256,'Rendah'],[512,'Normal'],[1024,'Aman']];
 let ST={inV:'',inM:'',mus:'',out:'',lat:2};let INS=[];let AUTO={inV:'',out:''};
 let devId={},autoCable=0;
@@ -297,44 +296,12 @@ function gateTick(){
 const STEPS=[-1,-3,-6,-9,-12,-15,-18,-24,-30,-39,-48];
 const leds=[872,1027].map(x=>STEPS.map((s,i)=>put(el('div','led'),x,180+i*19.45,51,19.5)));
 function meterLoop(){
-  if(NATIVE)hostPk.forEach((p,c)=>leds[c].forEach((d,i)=>d.style.opacity=p>=STEPS[i]?0:1));else if(N)[N.aL,N.aR].forEach((a,c)=>{const p=playing||IDS.some(i=>src[i].stream)?peak(a):-99;leds[c].forEach((d,i)=>d.style.opacity=p>=STEPS[i]?0:1)});
+  if(NATIVE)hostPk.forEach((p,c)=>leds[c].forEach((d,i)=>d.style.opacity=p>=STEPS[i]?0:1));else if(N)[N.aL,N.aR].forEach((a,c)=>{const p=IDS.some(i=>src[i].stream)?peak(a):-99;leds[c].forEach((d,i)=>d.style.opacity=p>=STEPS[i]?0:1)});
   requestAnimationFrame(meterLoop);
 }
 
 /* ---------- sources: each channel has its own ---------- */
-const src=Object.fromEntries(IDS.map(i=>[i,{type:i=='1'?'mic':'demo'}]));
-let demoT,step=0,next=0;
-function tone(dest,t,freq,dur,type,vol){
-  const o=ac.createOscillator(),e=ac.createGain();o.type=type;o.frequency.value=freq;
-  e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(vol,t+.02);e.gain.exponentialRampToValueAtTime(.001,t+dur);
-  o.connect(e).connect(dest);o.start(t);o.stop(t+dur);
-}
-function demoTick(){
-  const mel=[392,440,523,440,392,330,0,0,349,392,440,392,330,294,0,0],bass=[110,87,131,98],chords=[[220,262],[175,220],[262,330],[196,247]];
-  const demo=i=>src[i].type=='demo';
-  while(next<ac.currentTime+.15){
-    const i=step%16,bar=(step>>4)%4;
-    if(demo('1')&&mel[i])tone(N.s[1].in,next,mel[i],.3,'sawtooth',.16);
-    if(demo('music')){
-      const d=N.s.music.in;
-      if(i%4==0)tone(d,next,60,.18,'sine',.2);
-      if(i%2==0)tone(d,next,bass[bar],.22,'triangle',.08);
-      if(i%2==1)tone(d,next,7000,.03,'square',.01);
-    }
-    step++;next+=.22;
-  }
-}
-const bplay=button('bplay','Play',1099,1171,84,59);
-function play(on){
-  if(NATIVE){playing=on;bplay.classList.toggle('on',on);send({type:'play',on});return say(on?'Memutar':'Berhenti')}
-  build();playing=on;bplay.classList.toggle('on',on);
-  if(on)for(const i of IDS)if(/^(mic|cable)$/.test(src[i].type)&&!src[i].stream)useSource(i,src[i].type);
-  clearInterval(demoT);
-  if(!on)return say('Berhenti');
-  next=ac.currentTime+.05;demoT=setInterval(demoTick,40);
-  say('Memutar');
-}
-bplay.onclick=()=>play(!playing);
+const src=Object.fromEntries(IDS.map(i=>[i,{type:i=='1'?'mic':'off'}]));
 function release(id){
   const x=src[id];
   if(x.stream){x.stream.getTracks().forEach(t=>t.stop());x.micNode.disconnect();x.stream=null}
@@ -356,14 +323,13 @@ async function useSource(id,type){
   build();
   release(id);src[id].type=type;
   if(type=='off')return say(NAMES[id]+': dimatikan');
-  if(type=='demo')return say(NAMES[id]+': suara demo');
-  if(type=='cable'&&!ST.inM){src[id].type='demo';return say('Pilih input musik (Stereo Mix / VB-Cable) di Setelan')}
+  if(type=='cable'&&!ST.inM){src[id].type='off';return say('Pilih input musik (Stereo Mix / VB-Cable) di Setelan')}
   try{
     const dev=type=='cable'?ST.inM:ST.inV;
     const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,latency:{ideal:LAT[ST.lat][0]/48000},...(dev&&{deviceId:{exact:devId[dev]||dev}})}});
     const x=src[id];x.stream=stream;x.micNode=ac.createMediaStreamSource(stream);x.micNode.connect(N.s[id].in);
     say(NAMES[id]+(type=='cable'?': VB-Cable (audio Windows)':': mikrofon, pakai headphone'));
-  }catch(err){src[id].type='demo';say('Mikrofon tidak bisa diakses')}
+  }catch(err){src[id].type='off';say('Mikrofon tidak bisa diakses')}
 }
 /* channel button and its small black popup */
 const chbtn=button('chbtn','Pilih channel',31,62,234,48);
@@ -405,10 +371,10 @@ for(const [id,label,x,y,w,h] of [['preset','Preset',971,15,131,59],['fxtype','Je
   const s=$('#'+id);s.tabIndex=-1;s.setAttribute('aria-hidden',true);
   popButton(button('btn-'+id,label,x,y,w,h),()=>id=='fxtype'?[...selectRows(s).map(r=>[r[0],r[1]&&!S.fxplug,r[2]]),'-','Plugin efek (semua channel)',...PLUGS.map(n=>[n,S.fxplug==n,()=>setFxPlug(n)]),...(S.fxplug?[['Buka jendela plugin',false,()=>send({type:'openPlugin',slot:'fx'})]]:[])]:selectRows(s));
 }
-/* tombol YouTube: menutupi gambar USB + REC di artwork */
+/* tombol YouTube: menutupi gambar USB, REC, dan PLAY di artwork */
 const ytTitle=put(el('div','patch'),975,1137,130,30);
 ytTitle.textContent='YOUTUBE';ytTitle.style.cssText+=';background:#0a0a0a;color:#fff;font-size:'+22/W*100+'cqw';
-const byt=button('byt','Buka YouTube',894,1167,197,66);
+const byt=button('byt','Buka YouTube',894,1167,290,66);
 byt.style.cssText+=';display:flex;align-items:center;justify-content:center;gap:.9cqw;background:linear-gradient(#2a2c2c,#0c0d0d);border:1px solid #666;font-weight:700;font-size:'+24/W*100+'cqw';
 byt.innerHTML='<svg viewBox="0 0 28 20" style="width:2.8cqw" aria-hidden="true"><rect width="28" height="20" rx="5" fill="#ff0000"/><path d="M11 5l8 5-8 5z" fill="#fff"/></svg>YouTube';
 byt.onclick=()=>NATIVE?send({type:'youtube'}):window.open('https://www.youtube.com','_blank','noopener');
@@ -446,7 +412,7 @@ button('bflat','EQ 7 band',626,955,99,103).onclick=()=>{eq7.hidden=!eq7.hidden;i
 const pgl=put(el('div','patch'),61,134,60,24);
 pgl.textContent='+PG';pgl.style.cssText+=';background:linear-gradient(#2e302f,#262827);color:#fff;font-size:'+26/W*100+'cqw';
 const pg=button('b-pg','Plugin channel',46,123,89,45);pg.setAttribute('aria-haspopup','menu');
-let PLUGS=['Contoh: Vocal EQ','Contoh: De-esser','Contoh: Reverb Plate','Contoh: Compressor 1176'];
+let PLUGS=NATIVE?[]:['Contoh: Vocal EQ','Contoh: De-esser','Contoh: Reverb Plate','Contoh: Compressor 1176'];
 /* plugin tone & plugin efek: satu pilihan untuk semua channel (tiap channel punya salinan sendiri di mesin) */
 const hostPlug={t:null,f:null};
 function pushPlugs(){   /* kirim ke mesin hanya kalau pilihannya berubah */
@@ -493,7 +459,7 @@ function setDevices(ins,outs){
   if(!demo){
     if(b[0]!=(ST.inV||AUTO.inV))IDS.forEach(i=>src[i].type=='mic'&&useSource(i,'mic'));
     if(b[1]!=(ST.out||AUTO.out)&&ac&&ac.setSinkId)ac.setSinkId(devId[ST.out]||ST.out||'').catch(()=>{});
-    if(c&&!autoCable){autoCable=1;if(src.music.type=='demo')useSource('music','cable')}
+    if(c&&!autoCable){autoCable=1;if(src.music.type=='off')useSource('music','cable')}
     else if((c||'')!=b[2]&&src.music.type=='cable')useSource('music','cable');
   }
 }
@@ -509,7 +475,7 @@ async function scan(ask){
   }catch(e){say('Daftar perangkat tidak bisa dibaca')}
   warn();
 }
-function restart(){if(NATIVE)return say('Latensi diterapkan');if(!ac)return;IDS.forEach(release);ac.close();ac=N=null;playing=false;bplay.classList.remove('on');clearInterval(demoT);say('Latensi diterapkan, tekan PLAY')}
+function restart(){if(NATIVE)return say('Latensi diterapkan');if(!ac)return;IDS.forEach(release);ac.close();ac=N=null;IDS.forEach(i=>/^(mic|cable)$/.test(src[i].type)&&useSource(i,src[i].type));say('Latensi diterapkan')}
 $('#s-in').onchange=e=>{ST.inV=e.target.value;saveST();IDS.forEach(i=>src[i].type=='mic'&&useSource(i,'mic'))};
 $('#s-mus').onchange=e=>{ST.mus=e.target.value;fillMus();saveST();warn();if(src.music.type=='cable')useSource('music','cable')};
 $('#s-out').onchange=e=>{ST.out=e.target.value;saveST();warn();if(ac&&ac.setSinkId)ac.setSinkId(devId[ST.out]||ST.out).catch(()=>say('Output tidak bisa dipakai'))};
@@ -555,7 +521,7 @@ function restorePlugs(){
 if(NATIVE){window.__JUCE__.backend.addEventListener('host',onHost);meterLoop();send({type:'ready'});send({type:'settings',ST});apply();
   useSource('1','mic');useSource('music','cable')}
 button('bhelp','Setelan audio',890,15,65,59).onclick=()=>{scan(false);lat();$('#set').showModal()};
-button('bx','Hentikan suara',1165,23,41,43).onclick=()=>{IDS.forEach(i=>{release(i);if(/^(mic|cable)$/.test(src[i].type))src[i].type='demo'});if(ac)play(false)};
+button('bx','Hentikan suara',1165,23,41,43).onclick=()=>{IDS.forEach(i=>{release(i);if(/^(mic|cable)$/.test(src[i].type))src[i].type='off'})};
 refresh();
 </script>
 </body>

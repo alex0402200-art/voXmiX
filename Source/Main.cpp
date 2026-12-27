@@ -62,6 +62,7 @@ public:
     }
     ~MainComponent() override {
         stopThread(5000); stopTimer(); savePluginStates(); windows.clear();
+        for (int k = 0; k < 2; ++k) loadingMarker(k).deleteFile();
         for (auto& m : mirror) m.reset();   // lepas pendengar sebelum plugin dibuang
         cableMgr.removeAudioCallback(&engine.tap); mainMgr.removeAudioCallback(&engine);
         for (auto& s : engine.strips) { s.tone.set(nullptr, 48000, 512); s.fx.set(nullptr, 48000, 512); }
@@ -81,7 +82,6 @@ private:
     void onMsg(const var& v) {
         auto t = v["type"].toString();
         if (t == "state")            applyState(v);
-        else if (t == "play")        engine.setPlaying((bool) v["on"]);
         else if (t == "source")      setSource(chIndex(v["ch"]), v["kind"].toString());
         else if (t == "settings")    applySettings(v["ST"]);
         else if (t == "getDevices")  sendDevices();
@@ -116,7 +116,7 @@ private:
 
     void setSource(int i, const String& kind) {
         if (i < 0 || i >= kStrips) return;
-        engine.strips[i].src = kind == "mic" ? Strip::Mic : kind == "cable" ? Strip::Cable : kind == "demo" ? Strip::Demo : Strip::Off;
+        engine.strips[i].src = kind == "mic" ? Strip::Mic : kind == "cable" ? Strip::Cable : Strip::Off;
     }
 
     // ---- YouTube: jendela Chrome/Edge sendiri (mode gelap) di separuh kiri, VoxMix digeser ke separuh kanan
@@ -199,12 +199,19 @@ private:
     // ---- plugin VST3
     void run() override {   // thread: pindai plugin
         KnownPluginList list;
+        const auto pedal = dataDir().getChildFile("scan-crash.txt");   // plugin yang membuat crash saat dipindai
         for (auto* f : pluginFmt.getFormats()) {
-            PluginDirectoryScanner sc(list, *f, f->getDefaultLocationsToSearch(), true, File());
+            PluginDirectoryScanner sc(list, *f, f->getDefaultLocationsToSearch(), true, pedal);
             String n; while (!threadShouldExit() && sc.scanNextFile(true, n)) {}
         }
+        if (threadShouldExit()) return;                       // aplikasi sedang ditutup
         auto types = list.getTypes();
-        MessageManager::callAsync([this, types] { plugins = types; sendPlugins(); });
+        const int skipped = list.getBlacklistedFiles().size();
+        MessageManager::callAsync([safe = Component::SafePointer<MainComponent>(this), types, skipped] {
+            if (safe == nullptr) return;
+            safe->plugins = types; safe->sendPlugins();
+            if (skipped > 0) safe->say(String(skipped) + " plugin bermasalah dilewati");
+        });
     }
     void sendPlugins() {
         auto* o = new DynamicObject(); o->setProperty("type", "plugins"); Array<var> l;
@@ -225,7 +232,16 @@ private:
         closeEditor(slot);
         if (name.isEmpty() || name == "null") { unloadPlugin(slot); return; }
         for (auto& d : plugins)
-            if (d.name == name) { createCopies(slot, d, name, seq, std::make_shared<MemoryBlock>(), std::make_shared<PluginList>()); return; }
+            if (d.name == name) {
+                const auto marker = loadingMarker(slot);
+                if (marker.loadFileAsString() == name) {          // terakhir kali crash saat memuatnya: jangan ulangi otomatis
+                    marker.deleteFile(); sendPlugFail(slot);
+                    say("Plugin dilewati karena crash: " + name);
+                    return;
+                }
+                marker.replaceWithText(name);
+                createCopies(slot, d, name, seq, std::make_shared<MemoryBlock>(), std::make_shared<PluginList>()); return;
+            }
         failPlugin(slot, "Plugin tidak ditemukan (pindai ulang)");
     }
     // Buat satu salinan per channel, berurutan. Salinan pertama = plugin utama (state tersimpan dipulihkan ke sini),
@@ -249,11 +265,13 @@ private:
         closeEditor(slot);                                              // editor lama harus tutup sebelum plugin lamanya dibuang
         for (int i = 0; i < kStrips; ++i) slotOf(i, slot).set(std::move(inst[(size_t) i]), engine.sr, engine.maxBlock);
         slotNames.set(key(slot), name);
+        loadingMarker(slot).deleteFile();
         if (slotOf(0, slot).p != nullptr && slotOf(1, slot).p != nullptr)
             mirror[slot] = std::make_unique<ParamMirror>(*slotOf(0, slot).p, *slotOf(1, slot).p);
         say("Plugin siap (semua channel): " + name);
     }
     void unloadPlugin(int slot) {
+        loadingMarker(slot).deleteFile();
         forgetState(key(slot)); slotNames.set(key(slot), {});
         for (int i = 0; i < kStrips; ++i) slotOf(i, slot).set(nullptr, engine.sr, engine.maxBlock);
     }
@@ -261,7 +279,21 @@ private:
     void failPlugin(int slot, const String& msg) {
         mirror[slot].reset(); closeEditor(slot); unloadPlugin(slot);
         say(msg);
+        sendPlugFail(slot);
+    }
+    void sendPlugFail(int slot) {
         auto* o = new DynamicObject(); o->setProperty("type", "plugfail"); o->setProperty("slot", slot ? "fx" : "tone"); emit(o);
+    }
+    static File loadingMarker(int slot) { return dataDir().getChildFile("loading-" + key(slot) + ".txt"); }
+    // Preset/setelan yang tidak terkirim per parameter disalin saat jendela plugin ditutup
+    void syncCopies(int slot) {
+        auto& main = slotOf(0, slot).p;
+        auto& other = slotOf(1, slot);
+        if (!main || !other.p) return;
+        MemoryBlock mb; main->getStateInformation(mb);
+        if (mb.getSize() == 0) return;
+        const ScopedLock l(other.cs);
+        other.p->setStateInformation(mb.getData(), (int) mb.getSize());
     }
 
     // ---- simpan / pulihkan pengaturan di dalam plugin (knob plugin, preset, dll)
@@ -323,7 +355,7 @@ private:
         auto* editor = pl->createEditorIfNeeded();
         if (editor == nullptr) return say("Jendela plugin tidak dapat dibuat");
         const String title = String(slot ? "Efek vokal" : "Tone") + " (semua channel): " + slotNames.getValue(key(slot), pl->getName());
-        windows.add(new PluginWindow(editor, key(slot), title, [this, slot] { closeEditor(slot); }));
+        windows.add(new PluginWindow(editor, key(slot), title, [this, slot] { syncCopies(slot); closeEditor(slot); }));
     }
 
     // ---- meter ke UI

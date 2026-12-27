@@ -99,14 +99,14 @@ struct InputTap : AudioIODeviceCallback {
 };
 
 struct Strip {
-    enum { Off, Demo, Mic, Cable };
-    std::atomic<int> src{Demo};
+    enum { Off, Mic, Cable };
+    std::atomic<int> src{Off};
     PluginSlot tone, fx;
     using Filt = dsp::ProcessorDuplicator<dsp::IIR::Filter<float>,dsp::IIR::Coefficients<float>>;
     Filt hp,lo,mi,hi; float cl=999,cm=999,ch=999;
     Filt b7[7]; float c7[7]={999,999,999,999,999,999,999};
     dsp::Compressor<float> comp; Reverb rev; dsp::DelayLine<float> dly{96000};
-    float gateG=1,gateEnv=0; double sr=48000; float phase=0; float dlp[2]={0,0};
+    float gateG=1,gateEnv=0; double sr=48000; float dlp[2]={0,0};
 
     void prepare(double s,int bs){
         sr=s; dsp::ProcessSpec sp{s,(uint32)bs,2};
@@ -172,11 +172,9 @@ class Engine : public AudioIODeviceCallback {
 public:
     Engine(){ strips[1].src=Strip::Cable; }  // channel Musik (strip 1) default dari VB-Cable
     Strip strips[kStrips]; InputTap tap;
-    std::atomic<float> peakL{0},peakR{0}; std::atomic<bool> playing{false};
+    std::atomic<float> peakL{0},peakR{0};
     double sr=48000; int maxBlock=512;
     void setParams(const MixParams& m){ const ScopedLock l(pl); P=m; }
-
-    void setPlaying(bool on){ playing.store(on); }
 
     void audioDeviceAboutToStart(AudioIODevice* d) override {
         sr=d->getCurrentSampleRate(); maxBlock=jmax(64,d->getCurrentBufferSizeSamples());
@@ -208,7 +206,6 @@ public:
                         break;
                     }
                     case Strip::Cable: tap.pull(work,n); break;
-                    case Strip::Demo: if(playing){ for(int k=0;k<n;++k){ float v=0.05f*std::sin(st.phase); st.phase+=MathConstants<float>::twoPi*(220.f*(i+1))/(float)sr; if(st.phase>MathConstants<float>::twoPi) st.phase-=MathConstants<float>::twoPi; work.setSample(0,k,v);work.setSample(1,k,v);} } break;
                     default: break;
                 }
                 st.process(p,work,dry,n);
