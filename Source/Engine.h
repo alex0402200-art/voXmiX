@@ -159,10 +159,10 @@ struct Strip {
                     dlp[c]+=damp*(w-dlp[c]);
                     dly.pushSample(c,x+dlp[c]*fb);
                     b.setSample(c,i,x+w*m*0.85f); }
-                Reverb::Parameters rp; rp.roomSize=jlimit(0.f,1.f,p.rtime/6.f); rp.damping=0.4f; rp.wetLevel=m*0.4f; rp.dryLevel=1.f; rp.width=1.f;
+                Reverb::Parameters rp; rp.roomSize=jlimit(0.f,1.f,p.rtime/6.f); rp.damping=0.4f; rp.wetLevel=m*0.4f; rp.dryLevel=0.5f; rp.width=1.f;
                 rev.setParameters(rp); rev.processStereo(L,R,n);   // reverb juga menutupi ulangan delay -> tebal
             }
-            else { Reverb::Parameters rp; rp.roomSize=jlimit(0.f,1.f,p.rtime/6.f*(p.fxtype==1?0.6f:1.f)); rp.damping=0.5f; rp.wetLevel=m*0.33f; rp.dryLevel=1.f; rp.width=1.f; rev.setParameters(rp); rev.processStereo(L,R,n); }
+            else { Reverb::Parameters rp; rp.roomSize=jlimit(0.f,1.f,p.rtime/6.f*(p.fxtype==1?0.6f:1.f)); rp.damping=0.5f; rp.wetLevel=m*0.33f; rp.dryLevel=0.5f; rp.width=1.f; rev.setParameters(rp); rev.processStereo(L,R,n); }
         }
         b.applyGain(p.level/75.f);
     }
@@ -187,6 +187,7 @@ public:
             if (out[c] != nullptr) FloatVectorOperations::clear(out[c], total);
         { const ScopedTryLock l(pl); if(l.isLocked()) cur=P; }
         bool anySolo=false; for(auto& s:cur.s) anySolo|=s.solo;
+        bool anyPfl=false; for(auto& s:cur.s) anyPfl|=s.pfl;
         for(int off=0; off<total; off+=maxBlock){
             int n=jmin(maxBlock,total-off); mix.clear(); pflBus.clear();
             for(int i=0;i<kStrips;++i){
@@ -217,7 +218,8 @@ public:
                 mix.addFrom(0,0,work,0,0,n,fg*std::cos(a)*1.4142f); mix.addFrom(1,0,work,1,0,n,fg*std::sin(a)*1.4142f);
             }
             float gl=cur.masterL<=-60?0:Decibels::decibelsToGain(cur.masterL), gr=cur.masterR<=-60?0:Decibels::decibelsToGain(cur.masterR);
-            mix.applyGain(0,0,n,gl); mix.applyGain(1,0,n,gr); mix.addFrom(0,0,pflBus,0,0,n); mix.addFrom(1,0,pflBus,1,0,n);
+            mix.applyGain(0,0,n,gl); mix.applyGain(1,0,n,gr);
+            if(anyPfl){ mix.makeCopyOf(pflBus, true); }   // PFL: hanya channel yang dipantau, sebelum fader
             for (int c = 0; c < jmin(2, nOut); ++c)
                 if (out[c] != nullptr)
                     FloatVectorOperations::copy(out[c] + off, mix.getReadPointer(c), n);
