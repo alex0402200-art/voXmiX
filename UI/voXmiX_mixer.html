@@ -147,9 +147,10 @@ for(const [n,[label,min,max,def,step,fmt]] of Object.entries(KNOBS)){
   if(VAL[n]){out=put(el('div','patch'),VAL[n][0]-45,VAL[n][1]-14,90,28);out.style.fontSize=22/W*100+'cqw'}
   const toP=v=>v<=def?(v-min)/(def-min)*.5:.5+(v-def)/(max-def)*.5;
   const toV=q=>{q=clamp(q,0,1);return q<=.5?min+q*2*(def-min):def+(q-.5)*2*(max-def)};
+  const show=v=>n=='delay'&&bkOn()?Math.round(v/10)+'%':fmt(v);
   const render=()=>{const v=C().k[n];ptr.style.transform=`rotate(${(toP(v)-.5)*270}deg)`;k.setAttribute('aria-valuenow',v);
-    if(out){const changed=v!=def;out.textContent=changed?fmt(v):'';out.style.background=changed?'#0b0e0e':'transparent'}};
-  const set=v=>{C().k[n]=+clamp(Math.round(v/step)*step,min,max).toFixed(2);render();apply();say(label+': '+fmt(C().k[n]))};
+    if(out){const changed=v!=def||(n=='delay'&&bkOn());out.textContent=changed?show(v):'';out.style.background=changed?'#0b0e0e':'transparent'}};
+  const set=v=>{C().k[n]=+clamp(Math.round(v/step)*step,min,max).toFixed(2);render();apply();say((n=='delay'&&bkOn()?'Backing':label)+': '+show(C().k[n]))};
   drag(k,()=>toP(C().k[n]),q=>set(toV(q)),()=>180);
   let wa=null,wt=0;   /* scroll 2 jari / roda: diakumulasi supaya halus di touchpad */
   k.addEventListener('wheel',e=>{e.preventDefault();const t=performance.now();if(t-wt>300||wa==null)wa=toP(C().k[n]);wt=t;wa=clamp(wa-e.deltaY*(e.deltaMode?33:1)/2500,0,1);set(toV(wa))},{passive:false});
@@ -190,10 +191,13 @@ const toggles={};
 });
 function menu(id,label,x,y,w,h,opts){const s=el('select');s.id=id;s.setAttribute('aria-label',label);s.innerHTML=opts.map(([v,t])=>`<option value="${v}" style="color:#000">${t}</option>`).join('');return put(s,x,y,w,h)}
 menu('preset','Preset',971,15,131,59,[['default','Default'],['vokal','Vokal'],['podcast','Podcast'],['karaoke','Karaoke']]);
-menu('fxtype','Jenis efek',310,642,267,48,[['hall','Reverb Hall'],['room','Reverb Room'],['echo','Echo saja'],['dangdut','Reverb + Delay']]);
+menu('fxtype','Jenis efek',310,642,267,48,[['hall','Reverb Hall'],['room','Reverb Room'],['echo','Echo saja'],['dangdut','Reverb + Delay'],['nyes','Nyes + Backing']]);
+const bkOn=()=>C().fxtype=='nyes'&&!S.fxplug;   /* knob Delay berubah jadi volume backing vokal */
+const bkName=put(el('div','patch'),470,809,104,28);bkName.style.fontSize=20/W*100+'cqw';
 const fxName=put(el('div','patch'),320,652,215,29),prName=put(el('div','patch'),980,45,88,23);
 fxName.style.fontSize=26/W*100+'cqw';prName.style.fontSize=21/W*100+'cqw';
 function names(){
+  bkName.textContent=bkOn()?'BACKING':'';bkName.style.background=bkOn()?'#0b0e0e':'transparent';draw.forEach(f=>f());
   for(const [box,sel,def,bg] of [[fxName,$('#fxtype'),'hall','#0a0c0c'],[prName,$('#preset'),'default','#101213']]){
     const fp=box==fxName&&S.fxplug,c=fp||sel.value!=def;box.textContent=fp||(c?sel.selectedOptions[0].text:'');box.style.background=c?bg:'transparent';box.style.overflow='hidden';
   }
@@ -272,7 +276,7 @@ function apply(){
     set(n.pan.pan,k.pan/100);
     set(n.fxs.gain,t.fxon?k.fxmix/100:0);
     set(n.rev.gain,fxtype=='echo'?0:.5);
-    set(n.echo.gain,k.delay>0?(fxtype=='dangdut'?.8:.6):0);set(n.fb.gain,k.delay>0?(fxtype=='dangdut'?.58:.35):0);
+    set(n.echo.gain,k.delay>0&&fxtype!='nyes'?(fxtype=='dangdut'?.8:.6):0);set(n.fb.gain,k.delay>0?(fxtype=='dangdut'?.58:.35):0);
     set(n.dly.delayTime,Math.max(.01,k.delay/1000));
     set(n.out.gain,k.level/75);
     set(n.pfl.gain,t.pfl?1:0);

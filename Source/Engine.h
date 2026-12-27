@@ -10,7 +10,7 @@ inline constexpr int kStrips = 2;   // 0 = Mic (channel 1), 1 = Musik
 struct StripParams {
     float gain=0,pan=0,high=0,mid=0,low=0,comp=-40,gate=-60,rtime=1.8f,delay=420,fxmix=60,level=75,fader=0;
     bool pad=false,mute=false,solo=false,pfl=false,chon=true,eqon=true,compon=false,gateon=false,fxon=true,hpf=false;
-    int fxtype=0; // 0 hall, 1 room, 2 echo
+    int fxtype=0; // 0 hall, 1 room, 2 echo, 3 reverb+delay, 4 reverb nyes + backing vokal
     float e7[7]={0,0,0,0,0,0,0}; bool e7on=true;   // EQ 7 band: 63, 160, 400, 1k, 2.5k, 6.3k, 16k Hz (dB)
 };
 struct MixParams { StripParams s[kStrips]; float masterL=0,masterR=0; bool talking=false; };
@@ -103,6 +103,46 @@ struct InputTap : AudioIODeviceCallback {
     }
 };
 
+// Penggeser nada satu oktaf ke atas: dua pembaca delay yang saling menyilang.
+// Tiap pembaca mulai ulang di posisi yang gelombangnya paling cocok dengan pembaca lain, supaya tidak fals.
+struct OctaveUp {
+    static constexpr int size = 16384;
+    float buf[size] = {}; int w = 0, win = 1920, maxLag = 480, len = 384;
+    int age[2] = {0, 0}; float delay[2] = {0, 0};
+    void prepare(double sr) {
+        win = (int) jmin(sr * 0.04, 7680.0); maxLag = (int) jmin(sr * 0.012, 2304.0); len = (int) jmin(sr * 0.008, 1536.0);
+        reset();
+    }
+    void reset() {
+        std::fill(buf, buf + size, 0.f); w = 0;
+        age[0] = 0; age[1] = win / 2; delay[0] = 2.f + (float) win; delay[1] = 2.f + (float) win * 0.5f;
+    }
+    float at(int back) const { return buf[(w - back + size * 2) % size]; }
+    int bestLag(int other) const {
+        int best = 0; float bestScore = 0;
+        for (int lag = 0; lag < maxLag; ++lag) {
+            float xy = 0, yy = 1.0e-9f;
+            for (int j = 0; j < len; j += 2) { const float y = at(win + 2 + lag + j); xy += at(other + j) * y; yy += y * y; }
+            const float score = xy / std::sqrt(yy);
+            if (score > bestScore) { bestScore = score; best = lag; }
+        }
+        return best;
+    }
+    float process(float x) {
+        buf[w] = x;
+        float out = 0;
+        for (int t = 0; t < 2; ++t) {
+            if (age[t] >= win) { age[t] = 0; delay[t] = (float) (win + 2 + bestLag((int) delay[1 - t])); }
+            const float s = std::sin(MathConstants<float>::pi * (float) age[t] / (float) win);
+            out += s * s * at((int) delay[t]);
+            delay[t] -= 1.f;      // dibaca 2x lebih cepat
+            ++age[t];
+        }
+        w = (w + 1) % size;
+        return out;
+    }
+};
+
 struct Strip {
     enum { Off, Mic, Cable };
     std::atomic<int> src{Off};
@@ -112,6 +152,7 @@ struct Strip {
     Filt b7[7]; float c7[7]={999,999,999,999,999,999,999};
     dsp::Compressor<float> comp; Reverb rev; dsp::DelayLine<float> dly{96000};
     float gateG=1,gateEnv=0; double sr=48000; float dlp[2]={0,0}; int lastFx=-1;
+    OctaveUp backing; float wetLow[2]={0,0};
 
     void prepare(double s,int bs){
         sr=s; dsp::ProcessSpec sp{s,(uint32)bs,2};
@@ -120,7 +161,7 @@ struct Strip {
         for(auto& x:c7) x=999.f;
         *hp.state=*dsp::IIR::Coefficients<float>::makeHighPass(s,80.0);
         rev.setSampleRate(s); rev.reset(); comp.setRatio(3); comp.setAttack(10); comp.setRelease(120);
-        cl=cm=ch=999;
+        cl=cm=ch=999; backing.prepare(s); lastFx=-1;
     }
     void process(const StripParams& p, AudioBuffer<float>& b, AudioBuffer<float>& dry, int n) {
         auto* L=b.getWritePointer(0); auto* R=b.getWritePointer(1);
@@ -152,7 +193,7 @@ struct Strip {
         const float m=p.fxmix/100.f;
         const bool plug = p.fxon && fx.processWet(b, dry, n, m);
         const int mode = !p.fxon ? -1 : plug ? 100 : p.fxtype;
-        if(mode!=lastFx){ lastFx=mode; dly.reset(); rev.reset(); dlp[0]=dlp[1]=0; }
+        if(mode!=lastFx){ lastFx=mode; dly.reset(); rev.reset(); backing.reset(); dlp[0]=dlp[1]=wetLow[0]=wetLow[1]=0; }
         if(p.fxon){
             if (plug) {
                 // Plugin FX sudah memproses sinyal dan mencampur wet/dry.
@@ -169,6 +210,17 @@ struct Strip {
                     b.setSample(c,i,x+w*m*0.85f); }
                 Reverb::Parameters rp; rp.roomSize=jlimit(0.f,1.f,p.rtime/6.f); rp.damping=0.4f; rp.wetLevel=m*0.4f; rp.dryLevel=0.5f; rp.width=1.f;
                 rev.setParameters(rp); rev.processStereo(L,R,n);   // reverb juga menutupi ulangan delay -> tebal
+            }
+            else if(p.fxtype==4){   // Reverb 'nyes' terang + backing vokal satu oktaf di atas
+                const float vol=jlimit(0.f,1.f,p.delay/1000.f);              // knob Delay = volume backing
+                for(int i=0;i<n;++i){ const float v=backing.process((L[i]+R[i])*0.5f)*vol; L[i]+=v; R[i]+=v; }
+                const float pre=0.025f*(float)sr; dly.setDelay(pre);         // jeda 25 ms sebelum gema
+                for(int i=0;i<n;++i) for(int c=0;c<2;++c){ dly.pushSample(c,b.getSample(c,i)); dry.setSample(c,i,dly.popSample(c,pre)); }
+                Reverb::Parameters rp; rp.roomSize=jlimit(0.f,1.f,0.5f+p.rtime/6.f*0.45f); rp.damping=0.12f; rp.wetLevel=m*0.45f; rp.dryLevel=0.f; rp.width=1.f;
+                rev.setParameters(rp); rev.processStereo(dry.getWritePointer(0),dry.getWritePointer(1),n);
+                const float k=1.f-std::exp(-MathConstants<float>::twoPi*300.f/(float)sr);   // buang dengung di gema
+                for(int c=0;c<2;++c){ const float* wet=dry.getReadPointer(c); float* out=b.getWritePointer(c);
+                    for(int i=0;i<n;++i){ wetLow[c]+=k*(wet[i]-wetLow[c]); out[i]+=wet[i]-wetLow[c]; } }
             }
             else { Reverb::Parameters rp; rp.roomSize=jlimit(0.f,1.f,p.rtime/6.f*(p.fxtype==1?0.6f:1.f)); rp.damping=0.5f; rp.wetLevel=m*0.33f; rp.dryLevel=0.5f; rp.width=1.f; rev.setParameters(rp); rev.processStereo(L,R,n); }
         }

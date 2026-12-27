@@ -109,7 +109,7 @@ private:
             p.fxon = (bool) tg["fxon"]; p.hpf = (bool) tg["hpf"];
             auto e7 = s["e7"]; for (int b = 0; b < 7; ++b) p.e7[b] = (float)(double) e7[b];
             auto eo = s["e7on"]; p.e7on = eo.isVoid() ? true : (bool) eo;
-            auto ft = s["fxtype"].toString(); p.fxtype = ft == "room" ? 1 : ft == "echo" ? 2 : ft == "dangdut" ? 3 : 0;
+            auto ft = s["fxtype"].toString(); p.fxtype = ft == "room" ? 1 : ft == "echo" ? 2 : ft == "dangdut" ? 3 : ft == "nyes" ? 4 : 0;
         }
         m.masterL = (float)(double) f["masterL"]; m.masterR = (float)(double) f["masterR"]; m.talking = (bool) v["talking"];
         engine.setParams(m);
