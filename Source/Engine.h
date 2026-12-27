@@ -99,10 +99,9 @@ struct InputTap : AudioIODeviceCallback {
 };
 
 struct Strip {
-    enum { Off, Demo, Mic, Cable, File };
+    enum { Off, Demo, Mic, Cable };
     std::atomic<int> src{Demo};
     PluginSlot tone, fx;
-    AudioTransportSource transport; std::unique_ptr<AudioFormatReaderSource> fileSrc; CriticalSection fileLock;
     using Filt = dsp::ProcessorDuplicator<dsp::IIR::Filter<float>,dsp::IIR::Coefficients<float>>;
     Filt hp,lo,mi,hi; float cl=999,cm=999,ch=999;
     Filt b7[7]; float c7[7]={999,999,999,999,999,999,999};
@@ -116,7 +115,7 @@ struct Strip {
         for(auto& x:c7) x=999.f;
         *hp.state=*dsp::IIR::Coefficients<float>::makeHighPass(s,80.0);
         rev.setSampleRate(s); rev.reset(); comp.setRatio(3); comp.setAttack(10); comp.setRelease(120);
-        cl=cm=ch=999; transport.prepareToPlay(bs,s);
+        cl=cm=ch=999;
     }
     void process(const StripParams& p, AudioBuffer<float>& b, AudioBuffer<float>& dry, int n) {
         auto* L=b.getWritePointer(0); auto* R=b.getWritePointer(1);
@@ -171,38 +170,13 @@ struct Strip {
 
 class Engine : public AudioIODeviceCallback {
 public:
-    Engine(){ fmt.registerBasicFormats(); strips[1].src=Strip::Cable; fileThread.startThread(); }  // channel Musik (strip 1) default dari VB-Cable
-    TimeSliceThread fileThread{"VoxMix file reader"};   // harus dideklarasikan sebelum strips (dihancurkan sesudahnya)
-    Strip strips[kStrips]; InputTap tap; AudioFormatManager fmt;
+    Engine(){ strips[1].src=Strip::Cable; }  // channel Musik (strip 1) default dari VB-Cable
+    Strip strips[kStrips]; InputTap tap;
     std::atomic<float> peakL{0},peakR{0}; std::atomic<bool> playing{false};
     double sr=48000; int maxBlock=512;
     void setParams(const MixParams& m){ const ScopedLock l(pl); P=m; }
 
-    void setFile(int i,const File& f){
-        if (i < 0 || i >= kStrips || !f.existsAsFile()) return;
-        if (auto* r = fmt.createReaderFor(f)) {
-            auto source = std::make_unique<AudioFormatReaderSource>(r, true);
-            source->setLooping(true);
-            auto& strip = strips[i];
-            // Audio callback juga memakai transport dan fileSrc; seluruh pergantian
-            // sumber harus berada di bawah lock yang sama.
-            const ScopedLock lock(strip.fileLock);
-            strip.transport.stop();
-            strip.transport.setSource(nullptr);
-            strip.fileSrc = std::move(source);
-            strip.transport.setSource(strip.fileSrc.get(), 32768, &fileThread, r->sampleRate);   // baca-depan di thread lain
-            strip.src.store(Strip::File);
-            if (playing.load()) strip.transport.start();
-        }
-    }
-    void setPlaying(bool on){
-        playing.store(on);
-        for (auto& strip : strips) {
-            const ScopedLock lock(strip.fileLock);
-            if (on && strip.fileSrc) strip.transport.start();
-            else strip.transport.stop();
-        }
-    }
+    void setPlaying(bool on){ playing.store(on); }
 
     void audioDeviceAboutToStart(AudioIODevice* d) override {
         sr=d->getCurrentSampleRate(); maxBlock=jmax(64,d->getCurrentBufferSizeSamples());
@@ -235,7 +209,6 @@ public:
                     }
                     case Strip::Cable: tap.pull(work,n); break;
                     case Strip::Demo: if(playing){ for(int k=0;k<n;++k){ float v=0.05f*std::sin(st.phase); st.phase+=MathConstants<float>::twoPi*(220.f*(i+1))/(float)sr; if(st.phase>MathConstants<float>::twoPi) st.phase-=MathConstants<float>::twoPi; work.setSample(0,k,v);work.setSample(1,k,v);} } break;
-                    case Strip::File: { const ScopedTryLock fl(st.fileLock); if(fl.isLocked()&&st.fileSrc){ AudioSourceChannelInfo ci(&work,0,n); st.transport.getNextAudioBlock(ci); } } break;
                     default: break;
                 }
                 st.process(p,work,dry,n);

@@ -19,7 +19,7 @@ Butuh WebView2 Runtime (sudah ada di Windows 11 dan Windows 10 terbaru).
 ## Cara pakai jalur musik (VB-Cable)
 1. Di Windows, jadikan **CABLE Input** sebagai output default untuk aplikasi musik/YouTube.
 2. Di VoxMix: gerigi > **Input musik** = CABLE Output. **Output** = speaker/headphone asli (jangan CABLE Input).
-3. Pilih channel Musik > sumber > **VB-Cable**.
+3. Channel Musik otomatis memakai VB-Cable.
 
 ## Plugin VST3 (tone dan efek vokal)
 - Pilihan plugin **satu untuk semua channel**: plugin tone (tombol +PG) dan plugin efek (menu Jenis efek). Yang berbeda per channel hanya knob dan tombol (gain, EQ, comp, gate, FX mix, on/off, dll).
@@ -28,7 +28,6 @@ Butuh WebView2 Runtime (sudah ada di Windows 11 dan Windows 10 terbaru).
 - Pergantian plugin aman terhadap klik cepat: pemuatan lama yang belum selesai dibatalkan.
 
 ## Belum ada / perlu dites
-- Tombol REC belum tersambung ke mesin native.
 - Reverb/delay memakai algoritma JUCE, jadi suaranya agak beda dari versi browser.
 - Latensi sangat rendah butuh driver ASIO (butuh ASIO SDK); WASAPI biasa sekitar 10 ms ke atas.
 - Dua perangkat input berbeda (mic + CABLE) jalan di dua clock, jadi kadang ada klik kecil jika clock-nya melayang.

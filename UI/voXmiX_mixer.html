@@ -77,11 +77,10 @@ dialog#set .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 <body>
 <main id="mixer"><div id="status" role="status">Tekan PLAY untuk mulai</div></main>
 <div id="toast"></div>
-<input type="file" id="file" accept="audio/*" hidden>
 <dialog id="help"><h3>Cara pakai</h3><ul>
 <li><b>PLAY</b>: putar / hentikan suara demo.</li>
 <li><b>Tombol CH ▼</b>: pilih Channel 1 (mikrofon) atau Musik (Stereo Mix / VB-Cable). Pakai headphone untuk mikrofon.</li>
-<li><b>Tombol USB</b>: pilih file audio, atau buka YouTube.</li><li>SOLO hanya membunyikan channel itu. PFL mendengarkannya sebelum fader.</li>
+<li><b>Tombol YouTube</b>: buka YouTube di samping VoxMix.</li><li>SOLO hanya membunyikan channel itu. PFL mendengarkannya sebelum fader.</li>
 <li>Knob dan fader: arahkan kursor lalu scroll 2 jari di touchpad (atau roda mouse), atau tekan panah atas/bawah. Bisa juga tekan lalu geser atas/bawah. Klik ganda untuk reset.</li>
 <li><b>EQ</b> (bawah): buka EQ 7 band untuk channel yang dipilih. <b>X</b>: hentikan suara.</li>
 <li><b>+PG</b>: pilih plugin untuk channel itu (hijau = ada plugin aktif). Ikon gerigi: setelan audio. Talkback mengecilkan musik selama ditahan.</li>
@@ -237,13 +236,13 @@ function build(){
   ac=new (window.AudioContext||window.webkitAudioContext)({latencyHint:LAT[ST.lat][0]/48000});
   if(ST.out&&ac.setSinkId)ac.setSinkId(devId[ST.out]||ST.out).catch(()=>say('Output tidak bisa dipakai'));
   N={sum:gain(),split:ac.createChannelSplitter(2),mL:gain(),mR:gain(),merge:ac.createChannelMerger(2),main:gain(),pfl:gain(),
-     out:gain(),osplit:ac.createChannelSplitter(2),aL:analyser(),aR:analyser(),rec:ac.createMediaStreamDestination()};
+     out:gain(),osplit:ac.createChannelSplitter(2),aL:analyser(),aR:analyser()};
   /* sum to true stereo first so mono sources reach both sides */
   N.sum.channelCount=2;N.sum.channelCountMode='explicit';
   N.sum.connect(N.split);N.split.connect(N.mL,0);N.split.connect(N.mR,1);
   N.mL.connect(N.merge,0,0);N.mR.connect(N.merge,0,1);
   chain(N.merge,N.main,N.out);N.pfl.connect(N.out);
-  N.out.connect(ac.destination);N.out.connect(N.rec);N.out.connect(N.osplit);
+  N.out.connect(ac.destination);N.out.connect(N.osplit);
   N.osplit.connect(N.aL,0);N.osplit.connect(N.aR,1);
   N.s=Object.fromEntries(IDS.map(i=>[i,makeStrip()]));
   apply();clearInterval(gateT);gateT=setInterval(gateTick,15);if(!meterOn){meterOn=1;meterLoop()}
@@ -304,7 +303,7 @@ function meterLoop(){
 
 /* ---------- sources: each channel has its own ---------- */
 const src=Object.fromEntries(IDS.map(i=>[i,{type:i=='1'?'mic':'demo'}]));
-let demoT,step=0,next=0,fileFor='1';
+let demoT,step=0,next=0;
 function tone(dest,t,freq,dur,type,vol){
   const o=ac.createOscillator(),e=ac.createGain();o.type=type;o.frequency.value=freq;
   e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(vol,t+.02);e.gain.exponentialRampToValueAtTime(.001,t+dur);
@@ -331,25 +330,14 @@ function play(on){
   build();playing=on;bplay.classList.toggle('on',on);
   if(on)for(const i of IDS)if(/^(mic|cable)$/.test(src[i].type)&&!src[i].stream)useSource(i,src[i].type);
   clearInterval(demoT);
-  for(const i of IDS){on&&src[i].type=='file'?startFile(i):stopFile(i)}
   if(!on)return say('Berhenti');
   next=ac.currentTime+.05;demoT=setInterval(demoTick,40);
   say('Memutar');
 }
 bplay.onclick=()=>play(!playing);
-function startFile(id){
-  const x=src[id];if(x.node||!x.buffer)return;
-  const n=ac.createBufferSource();n.buffer=x.buffer;n.loop=true;n.connect(N.s[id].in);
-  n.start(0,x.pos);x.node=n;x.t0=ac.currentTime-x.pos;
-}
-function stopFile(id){
-  const x=src[id];if(!x.node)return;
-  x.pos=(ac.currentTime-x.t0)%x.buffer.duration;x.node.stop();x.node.disconnect();x.node=null;
-}
 function release(id){
   const x=src[id];
   if(x.stream){x.stream.getTracks().forEach(t=>t.stop());x.micNode.disconnect();x.stream=null}
-  stopFile(id);
 }
 async function captureTab(){
   build();
@@ -366,7 +354,6 @@ async function captureTab(){
 async function useSource(id,type){
   if(NATIVE){release(id);src[id].type=type;send({type:'source',ch:id,kind:type,dev:type=='cable'?ST.inM:ST.inV});return say(NAMES[id]+': '+type)}
   build();
-  if(type=='file'){fileFor=id;$('#file').click();return}
   release(id);src[id].type=type;
   if(type=='off')return say(NAMES[id]+': dimatikan');
   if(type=='demo')return say(NAMES[id]+': suara demo');
@@ -378,21 +365,6 @@ async function useSource(id,type){
     say(NAMES[id]+(type=='cable'?': VB-Cable (audio Windows)':': mikrofon, pakai headphone'));
   }catch(err){src[id].type='demo';say('Mikrofon tidak bisa diakses')}
 }
-$('#file').onchange=async e=>{
-  const f=e.target.files[0];if(!f)return;build();
-  const id=fileFor,x=src[id];e.target.value='';
-  say('Membuka file…');
-  let buffer;
-  try{
-    const data=await f.arrayBuffer();
-    buffer=await new Promise((ok,no)=>ac.decodeAudioData(data,ok,no));
-  }catch(err){return say('File tidak bisa dibaca')}
-  release(id);x.type='file';x.buffer=buffer;x.pos=0;
-  if(S.f[id]<=-40){S.f[id]=0;refresh()}
-  playing?startFile(id):play(true);
-  const d=Math.round(buffer.duration);
-  say(NAMES[id]+': '+f.name+' ('+Math.floor(d/60)+':'+String(d%60).padStart(2,'0')+')');
-};
 /* channel button and its small black popup */
 const chbtn=button('chbtn','Pilih channel',31,62,234,48);
 const head=put(el('div','patch'),50,70,142,33),foot=put(el('div','patch'),80,1072,132,29);
@@ -433,28 +405,16 @@ for(const [id,label,x,y,w,h] of [['preset','Preset',971,15,131,59],['fxtype','Je
   const s=$('#'+id);s.tabIndex=-1;s.setAttribute('aria-hidden',true);
   popButton(button('btn-'+id,label,x,y,w,h),()=>id=='fxtype'?[...selectRows(s).map(r=>[r[0],r[1]&&!S.fxplug,r[2]]),'-','Plugin efek (semua channel)',...PLUGS.map(n=>[n,S.fxplug==n,()=>setFxPlug(n)]),...(S.fxplug?[['Buka jendela plugin',false,()=>send({type:'openPlugin',slot:'fx'})]]:[])]:selectRows(s));
 }
-popButton(button('busb','USB: sumber musik',895,1171,97,59),()=>[
-  ['Pilih audio…',src.music.type=='file',()=>useSource('music','file')],
-  ['Buka YouTube ↗',false,()=>NATIVE?send({type:'youtube'}):window.open('https://www.youtube.com','_blank','noopener')]]);
+/* tombol YouTube: menutupi gambar USB + REC di artwork */
+const ytTitle=put(el('div','patch'),975,1137,130,30);
+ytTitle.textContent='YOUTUBE';ytTitle.style.cssText+=';background:#0a0a0a;color:#fff;font-size:'+22/W*100+'cqw';
+const byt=button('byt','Buka YouTube',894,1167,197,66);
+byt.style.cssText+=';display:flex;align-items:center;justify-content:center;gap:.9cqw;background:linear-gradient(#2a2c2c,#0c0d0d);border:1px solid #666;font-weight:700;font-size:'+24/W*100+'cqw';
+byt.innerHTML='<svg viewBox="0 0 28 20" style="width:2.8cqw" aria-hidden="true"><rect width="28" height="20" rx="5" fill="#ff0000"/><path d="M11 5l8 5-8 5z" fill="#fff"/></svg>YouTube';
+byt.onclick=()=>NATIVE?send({type:'youtube'}):window.open('https://www.youtube.com','_blank','noopener');
 document.addEventListener('pointerdown',e=>{if(anchor&&!pop.contains(e.target)&&e.target!=anchor)closePop()},true);
 document.addEventListener('keydown',e=>{if(e.key=='Escape')closePop()});
 
-let recorder;
-const brec=button('brec','Rekam',1006,1171,82,59,'red');
-brec.onclick=()=>{
-  build();
-  if(recorder&&recorder.state=='recording'){recorder.stop();return}
-  if(!window.MediaRecorder)return say('Rekaman tidak didukung');
-  const parts=[];recorder=new MediaRecorder(N.rec.stream);
-  recorder.ondataavailable=e=>parts.push(e.data);
-  recorder.onstop=()=>{
-    const type=recorder.mimeType,a=document.createElement('a');
-    a.href=URL.createObjectURL(new Blob(parts,{type}));
-    a.download='voXmiX-rekaman.'+(type.includes('mp4')?'m4a':type.includes('ogg')?'ogg':'webm');a.click();
-    brec.classList.remove('on');say('Rekaman diunduh');
-  };
-  recorder.start();brec.classList.add('on');say('Merekam…');
-};
 const btalk=button('btalk','Talkback (tahan)',244,1141,254,86);
 const talk=on=>{talking=on;btalk.classList.toggle('on',on);apply()};
 btalk.onpointerdown=e=>{btalk.setPointerCapture(e.pointerId);talk(true);say('Talkback')};

@@ -116,12 +116,6 @@ private:
 
     void setSource(int i, const String& kind) {
         if (i < 0 || i >= kStrips) return;
-        if (kind == "file") {
-            chooser = std::make_unique<FileChooser>("Pilih file audio", File(), "*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.aiff");
-            chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
-                [this, i](const FileChooser& fc) { auto f = fc.getResult(); if (f.existsAsFile()) { engine.setFile(i, f); say("File: " + f.getFileName()); } });
-            return;
-        }
         engine.strips[i].src = kind == "mic" ? Strip::Mic : kind == "cable" ? Strip::Cable : kind == "demo" ? Strip::Demo : Strip::Off;
     }
 
@@ -347,7 +341,7 @@ private:
     }
 
     Engine engine; AudioDeviceManager mainMgr, cableMgr; AudioPluginFormatManager pluginFmt;
-    Array<PluginDescription> plugins; OwnedArray<PluginWindow> windows; std::unique_ptr<FileChooser> chooser;
+    Array<PluginDescription> plugins; OwnedArray<PluginWindow> windows;
     String lastIn, lastOut, lastCable; int lastBuf = 0; std::unique_ptr<ChildProcess> ytProc;
     String lastSig; int tick = 0; std::unique_ptr<XmlElement> savedPlugins; StringPairArray slotNames;
     std::unique_ptr<ParamMirror> mirror[2]; int loadSeq[2] = { 0, 0 };   // satu per jenis plugin (tone, efek)

@@ -12,7 +12,7 @@ juce_add_binary_data(UIData SOURCES UI/voXmiX_mixer.html)   # UI HTML ditanam ke
 target_sources(VoxMix PRIVATE Source/Main.cpp)
 target_compile_definitions(VoxMix PRIVATE
   JUCE_WEB_BROWSER=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1
-  JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_STRICT_REFCOUNTEDPOINTER=1)
+  JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_STRICT_REFCOUNTEDPOINTER=1)
 target_link_libraries(VoxMix PRIVATE UIData
   juce::juce_gui_extra juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
   juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
