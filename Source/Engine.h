@@ -59,7 +59,9 @@ struct PluginSlot {
 // Ambil audio dari perangkat kedua (VB-Cable) lewat FIFO
 struct InputTap : AudioIODeviceCallback {
     AbstractFifo fifo{16384}; AudioBuffer<float> ring{2,16384};
-    void audioDeviceAboutToStart(AudioIODevice*) override { fifo.reset(); }
+    AudioBuffer<float> raw{2,16384}; LagrangeInterpolator interp[2];
+    std::atomic<double> rate{48000};
+    void audioDeviceAboutToStart(AudioIODevice* d) override { rate=d->getCurrentSampleRate(); fifo.reset(); for(auto& i:interp) i.reset(); }
     void audioDeviceStopped() override {}
     void audioDeviceIOCallbackWithContext(const float* const* in,int nIn,float* const* out,int nOut,int n,const AudioIODeviceCallbackContext&) override {
         for (int c = 0; c < nOut; ++c)
@@ -78,23 +80,26 @@ struct InputTap : AudioIODeviceCallback {
         if(n2>0) put(s2,n2,n1);
         fifo.finishedWrite(n1+n2);
     }
-    void pull(AudioBuffer<float>& b,int n) {
-        int avail=fifo.getNumReady();
-        if(avail>n+2048){ int a,x,c,d; fifo.prepareToRead(avail-n-512,a,x,c,d); fifo.finishedRead(x+d); }
+    // Ambil n sampel pada sample rate output, walaupun perangkat ini berjalan di rate lain
+    void pull(AudioBuffer<float>& b,int n,double outRate) {
         b.clear(0, 0, n);
         b.clear(1, 0, n);
-        // Baca semua sampel yang tersedia. Jika terjadi underrun, bagian
-        // sisanya tetap nol (sudah di-clear di atas), tetapi sampel yang ada
-        // tetap dikonsumsi agar FIFO tidak terus tertinggal.
-        const int toRead = jmin(n, fifo.getNumReady());
-        if (toRead <= 0) return;
+        const double ratio = rate.load() / outRate;
+        const int need = jmin((int) std::ceil(n * ratio) + 4, raw.getNumSamples());
+        int avail=fifo.getNumReady();
+        if(avail>need+2048){ int a,x,c,d; fifo.prepareToRead(avail-need-512,a,x,c,d); fifo.finishedRead(x+d); }
+        const int got = jmin(need, fifo.getNumReady());
+        if (got <= 0) return;
         int s1, n1, s2, n2;
-        fifo.prepareToRead(toRead, s1, n1, s2, n2);
+        fifo.prepareToRead(got, s1, n1, s2, n2);
+        raw.clear();                                   // underrun: sisanya nol
         for (int c = 0; c < 2; ++c) {
-            if (n1 > 0) b.copyFrom(c, 0, ring, c, s1, n1);
-            if (n2 > 0) b.copyFrom(c, n1, ring, c, s2, n2);
+            if (n1 > 0) raw.copyFrom(c, 0, ring, c, s1, n1);
+            if (n2 > 0) raw.copyFrom(c, n1, ring, c, s2, n2);
         }
-        fifo.finishedRead(n1 + n2);
+        int used = 0;
+        for (int c = 0; c < 2; ++c) used = interp[c].process(ratio, raw.getReadPointer(c), b.getWritePointer(c), n);
+        fifo.finishedRead(jmin(used, got));
     }
 };
 
@@ -106,7 +111,7 @@ struct Strip {
     Filt hp,lo,mi,hi; float cl=999,cm=999,ch=999;
     Filt b7[7]; float c7[7]={999,999,999,999,999,999,999};
     dsp::Compressor<float> comp; Reverb rev; dsp::DelayLine<float> dly{96000};
-    float gateG=1,gateEnv=0; double sr=48000; float dlp[2]={0,0};
+    float gateG=1,gateEnv=0; double sr=48000; float dlp[2]={0,0}; int lastFx=-1;
 
     void prepare(double s,int bs){
         sr=s; dsp::ProcessSpec sp{s,(uint32)bs,2};
@@ -132,7 +137,7 @@ struct Strip {
             if(cl!=p.low||cm!=p.mid||ch!=p.high){ cl=p.low;cm=p.mid;ch=p.high;
                 *lo.state=*dsp::IIR::Coefficients<float>::makeLowShelf(sr,100.0,0.7f,Decibels::decibelsToGain(cl));
                 *mi.state=*dsp::IIR::Coefficients<float>::makePeakFilter(sr,2500.0,0.8f,Decibels::decibelsToGain(cm));
-                *hi.state=*dsp::IIR::Coefficients<float>::makeHighShelf(sr,12000.0,0.7f,Decibels::decibelsToGain(ch)); }
+                *hi.state=*dsp::IIR::Coefficients<float>::makeHighShelf(sr,jmin(12000.0,sr*0.45),0.7f,Decibels::decibelsToGain(ch)); }
             lo.process(ctx);mi.process(ctx);hi.process(ctx); }
         if(p.e7on){   // EQ 7 band (popup di UI), per channel
             static const double f7[7]={63.0,160.0,400.0,1000.0,2500.0,6300.0,16000.0};
@@ -144,9 +149,12 @@ struct Strip {
                     else          *b7[k].state=*dsp::IIR::Coefficients<float>::makePeakFilter(sr,fr,1.0f,gn); }
                 b7[k].process(ctx); } }
         if(p.compon){ comp.setThreshold(p.comp); comp.process(ctx); }
+        const float m=p.fxmix/100.f;
+        const bool plug = p.fxon && fx.processWet(b, dry, n, m);
+        const int mode = !p.fxon ? -1 : plug ? 100 : p.fxtype;
+        if(mode!=lastFx){ lastFx=mode; dly.reset(); rev.reset(); dlp[0]=dlp[1]=0; }
         if(p.fxon){
-            float m=p.fxmix/100.f;
-            if (fx.processWet(b, dry, n, m)) {
+            if (plug) {
                 // Plugin FX sudah memproses sinyal dan mencampur wet/dry.
             }
             else if(p.fxtype==2){ float d=jlimit(1.f,90000.f,p.delay*(float)sr/1000.f); dly.setDelay(d);
@@ -197,8 +205,8 @@ public:
                 work.clear(0, 0, n); work.clear(1, 0, n);
                 switch(st.src.load()){
                     case Strip::Mic: {
-                        // Strip i memakai input perangkat ke-i; tidak ada input yang digandakan.
-                        const int inputChannel = (i < nIn) ? i : -1;
+                        // Pakai input yang ada sinyalnya (mic bisa dicolok di input 1 atau 2)
+                        const int inputChannel = pickMic(in, nIn, off, n);
                         if (inputChannel >= 0 && in[inputChannel] != nullptr) {
                             const auto* x = in[inputChannel] + off;
                             work.copyFrom(0, 0, x, n);
@@ -206,7 +214,7 @@ public:
                         }
                         break;
                     }
-                    case Strip::Cable: tap.pull(work,n); break;
+                    case Strip::Cable: tap.pull(work,n,sr); break;
                     default: break;
                 }
                 st.process(p,work,dry,n);
@@ -228,5 +236,19 @@ public:
         }
     }
 private:
+    float micEnv[2]={0,0}; int micCh=0;
+    int pickMic(const float* const* in,int nIn,int off,int n) {
+        if (nIn <= 0) return -1;
+        if (nIn < 2) return 0;
+        for (int c = 0; c < 2; ++c) {
+            float pk = 0;
+            if (in[c] != nullptr) { auto r = FloatVectorOperations::findMinAndMax(in[c] + off, n); pk = jmax(-r.getStart(), r.getEnd()); }
+            micEnv[c] = jmax(pk, micEnv[c] * 0.99f);
+        }
+        // pindah hanya kalau input lain jauh lebih keras, supaya tidak bolak-balik
+        const int other = 1 - micCh;
+        if (micEnv[other] > 0.01f && micEnv[other] > micEnv[micCh] * 4.0f) micCh = other;
+        return micCh;
+    }
     CriticalSection pl; MixParams P,cur; AudioBuffer<float> mix,pflBus,work,dry;
 };

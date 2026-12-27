@@ -82,7 +82,7 @@ dialog#set .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 <li><b>Tombol YouTube</b>: buka YouTube di samping VoxMix.</li><li>SOLO hanya membunyikan channel itu. PFL mendengarkannya sebelum fader.</li>
 <li>Knob dan fader: arahkan kursor lalu scroll 2 jari di touchpad (atau roda mouse), atau tekan panah atas/bawah. Bisa juga tekan lalu geser atas/bawah. Klik ganda untuk reset.</li>
 <li><b>EQ</b> (bawah): buka EQ 7 band untuk channel yang dipilih.</li>
-<li><b>+PG</b>: pilih plugin untuk channel itu (hijau = ada plugin aktif). Ikon gerigi: setelan audio. Talkback mengecilkan musik selama ditahan.</li>
+<li><b>+PG</b>: pilih plugin tone untuk semua channel (hijau = ada plugin aktif). Ikon gerigi: setelan audio. Talkback mengecilkan musik selama ditahan.</li>
 </ul>
 <h3 style="margin-top:14px">Tentang</h3>
 <ul style="list-style:none;padding-left:0">
@@ -521,8 +521,8 @@ function restorePlugs(){
 if(NATIVE){window.__JUCE__.backend.addEventListener('host',onHost);meterLoop();send({type:'ready'});send({type:'settings',ST});apply();
   useSource('1','mic');useSource('music','cable')}
 button('bhelp','Setelan audio',890,15,65,59).onclick=()=>{scan(false);lat();$('#set').showModal()};
-/* tombol X di artwork dibuang: pakai tombol tutup bawaan jendela */
-put(el('div','patch'),1162,19,47,51).style.cssText+=';background:#0f1110;border-radius:.9cqw';
+/* tombol - dan X di artwork dibuang: pakai tombol bawaan jendela */
+put(el('div','patch'),1112,19,97,51).style.cssText+=';background:#0f1110;border-radius:.9cqw';
 refresh();
 </script>
 </body>

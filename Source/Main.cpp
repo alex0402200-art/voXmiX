@@ -52,6 +52,7 @@ public:
         web.goToURL(WebBrowserComponent::getResourceProviderRoot());
         pluginFmt.addDefaultFormats();
         savedPlugins = parseXML(dataDir().getChildFile("plugins.xml")); migrateSaved();
+        if (auto xml = parseXML(listCache())) { KnownPluginList known; known.recreateFromXml(*xml); plugins = known.getTypes(); }
         setSize(720, 758);
         mainMgr.initialise(2, 2, nullptr, true);
         mainMgr.addAudioCallback(&engine);
@@ -85,7 +86,7 @@ private:
         else if (t == "source")      setSource(chIndex(v["ch"]), v["kind"].toString());
         else if (t == "settings")    applySettings(v["ST"]);
         else if (t == "getDevices")  sendDevices();
-        else if (t == "ready")       { sendDevices(); if (!isThreadRunning() && plugins.isEmpty()) startThread(); else sendPlugins(); }
+        else if (t == "ready")       { sendDevices(); if (!plugins.isEmpty()) sendPlugins(); if (!isThreadRunning()) startThread(); }   // pindai di belakang layar
         else if (t == "scanPlugins") { if (!isThreadRunning()) startThread(); }
         else if (t == "plugin")      loadPlugin(0, v["name"].toString());    // plugin tone: satu untuk semua channel
         else if (t == "fxplugin")    loadPlugin(1, v["name"].toString());    // plugin efek vokal: satu untuk semua channel
@@ -180,12 +181,12 @@ private:
         auto setup = mainMgr.getAudioDeviceSetup();
         setup.inputDeviceName = inV; setup.outputDeviceName = out; setup.bufferSize = sizes[jlimit(0, 4, bs)];
         setup.useDefaultInputChannels = true; setup.useDefaultOutputChannels = true;
-        if (setup.inputDeviceName != lastIn || setup.outputDeviceName != lastOut || setup.bufferSize != lastBuf) {
+        if (setup.inputDeviceName != lastIn || setup.outputDeviceName != lastOut || setup.bufferSize != lastBuf || mainMgr.getCurrentAudioDevice() == nullptr) {
             auto err = mainMgr.setAudioDeviceSetup(setup, true);
             if (err.isNotEmpty()) say("Perangkat: " + err);
             lastIn = inV; lastOut = out; lastBuf = setup.bufferSize;
         }
-        if (inM != lastCable) {
+        if (inM != lastCable || (inM.isNotEmpty() && cableMgr.getCurrentAudioDevice() == nullptr)) {
             if (inM.isEmpty()) cableMgr.closeAudioDevice();   // belum ada Stereo Mix / VB-Cable: musik senyap
             else {
                 auto cs = cableMgr.getAudioDeviceSetup(); cs.inputDeviceName = inM; cs.outputDeviceName = {};
@@ -199,12 +200,18 @@ private:
     // ---- plugin VST3
     void run() override {   // thread: pindai plugin
         KnownPluginList list;
+        if (auto xml = parseXML(listCache())) list.recreateFromXml(*xml);
+        list.clearBlacklistedFiles();                          // daftar lewati dibaca dari scan-crash.txt
+        for (auto& d : list.getTypes())                        // buang plugin yang sudah dihapus
+            for (auto* f : pluginFmt.getFormats())
+                if (d.pluginFormatName == f->getName() && !f->doesPluginStillExist(d)) list.removeType(d);
         const auto pedal = dataDir().getChildFile("scan-crash.txt");   // plugin yang membuat crash saat dipindai
         for (auto* f : pluginFmt.getFormats()) {
             PluginDirectoryScanner sc(list, *f, f->getDefaultLocationsToSearch(), true, pedal);
             String n; while (!threadShouldExit() && sc.scanNextFile(true, n)) {}
         }
         if (threadShouldExit()) return;                       // aplikasi sedang ditutup
+        if (auto xml = list.createXml()) xml->writeTo(listCache());
         auto types = list.getTypes();
         const int skipped = list.getBlacklistedFiles().size();
         MessageManager::callAsync([safe = Component::SafePointer<MainComponent>(this), types, skipped] {
@@ -213,6 +220,7 @@ private:
             if (skipped > 0) safe->say(String(skipped) + " plugin bermasalah dilewati");
         });
     }
+    static File listCache() { return dataDir().getChildFile("plugin-list.xml"); }
     void sendPlugins() {
         auto* o = new DynamicObject(); o->setProperty("type", "plugins"); Array<var> l;
         for (auto& d : plugins) l.add(d.name);
@@ -272,12 +280,16 @@ private:
     }
     void unloadPlugin(int slot) {
         loadingMarker(slot).deleteFile();
-        forgetState(key(slot)); slotNames.set(key(slot), {});
+        forgetState(key(slot)); releasePlugins(slot);
+    }
+    void releasePlugins(int slot) {
+        loadingMarker(slot).deleteFile();
+        slotNames.set(key(slot), {});
         for (int i = 0; i < kStrips; ++i) slotOf(i, slot).set(nullptr, engine.sr, engine.maxBlock);
     }
     // Gagal memuat: bongkar juga plugin lama, supaya mesin dan UI tetap sama (UI diberi tahu lewat "plugfail")
     void failPlugin(int slot, const String& msg) {
-        mirror[slot].reset(); closeEditor(slot); unloadPlugin(slot);
+        mirror[slot].reset(); closeEditor(slot); savePluginStates(); releasePlugins(slot);
         say(msg);
         sendPlugFail(slot);
     }
@@ -312,6 +324,7 @@ private:
             for (auto* e : savedPlugins->getChildIterator())
                 if (!live.contains(e->getStringAttribute("key"))) root.addChildElement(new XmlElement(*e));
         root.writeTo(dataDir().getChildFile("plugins.xml"));
+        savedPlugins = std::make_unique<XmlElement>(root);
     }
     // Format lama menyimpan satu state per channel ("0tone", "3fx", ...); sekarang satu per jenis ("tone", "fx").
     void migrateSaved() {
@@ -334,10 +347,8 @@ private:
             if (e->getStringAttribute("key") == k && e->getStringAttribute("name") == name) {
                 MemoryBlock mb;
                 if (mb.fromBase64Encoding(e->getStringAttribute("data"))) p.setStateInformation(mb.getData(), (int) mb.getSize());
-                savedPlugins->removeChildElement(e, true);
                 return;
             }
-        forgetState(k);   // plugin lain di slot ini: buang state lama
     }
     void forgetState(const String& k) {
         if (!savedPlugins) return;
