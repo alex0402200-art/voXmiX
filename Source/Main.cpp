@@ -166,6 +166,15 @@ private:
         }
         o->setProperty("inputs", in); o->setProperty("outputs", out); emit(o);
     }
+    // Default Windows bisa berupa VB-Cable (supaya YouTube masuk ke kabel). VoxMix sendiri tidak boleh
+    // memakai kabel itu sebagai mic/speaker: suaranya berputar di kabel dan tidak terdengar.
+    static String skipCable(const StringArray& names, int def) {
+        auto isCable = [](const String& n) { return n.containsIgnoreCase("cable") || n.containsIgnoreCase("vb-audio"); };
+        if (isPositiveAndBelow(def, names.size()) && !isCable(names[def])) return names[def];
+        for (auto& n : names) if (!isCable(n) && (n.containsIgnoreCase("speaker") || n.containsIgnoreCase("headphone") || n.containsIgnoreCase("microphone"))) return n;
+        for (auto& n : names) if (!isCable(n) && !n.containsIgnoreCase("stereo mix")) return n;
+        return {};
+    }
     void applySettings(const var& st) {
         if (!st.isObject()) return;
         auto inV = st["inV"].toString(), inM = st["inM"].toString(), out = st["out"].toString();
@@ -174,8 +183,8 @@ private:
             const auto outputs = ty->getDeviceNames(false);
             const int defaultInput = ty->getDefaultDeviceIndex(true);
             const int defaultOutput = ty->getDefaultDeviceIndex(false);
-            if (inV.isEmpty() && isPositiveAndBelow(defaultInput, inputs.size())) inV = inputs[defaultInput];
-            if (out.isEmpty() && isPositiveAndBelow(defaultOutput, outputs.size())) out = outputs[defaultOutput];
+            if (inV.isEmpty()) inV = skipCable(inputs, defaultInput);
+            if (out.isEmpty()) out = skipCable(outputs, defaultOutput);
         }
         int bs = (int) st.getProperty("lat", 2); static const int sizes[] = { 64, 128, 256, 512, 1024 };
         auto setup = mainMgr.getAudioDeviceSetup();
