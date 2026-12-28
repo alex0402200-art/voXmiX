@@ -213,7 +213,18 @@ private:
         auto s = mainMgr.getAudioDeviceSetup();
         s.inputDeviceName = lastIn; s.outputDeviceName = lastOut; s.bufferSize = lastBuf;
         s.useDefaultInputChannels = true; s.useDefaultOutputChannels = true;
-        return mainMgr.setAudioDeviceSetup(s, true);
+        auto err = mainMgr.setAudioDeviceSetup(s, true);
+        // Angka slider sering tidak ada di daftar driver; JUCE lalu memakai ukuran bawaan (mis. 480).
+        // Pilih sendiri ukuran terkecil yang tersedia dan tidak di bawah permintaan.
+        if (auto* d = mainMgr.getCurrentAudioDevice(); err.isEmpty() && d != nullptr) {
+            int best = 0;
+            for (int n : d->getAvailableBufferSizes()) if (n >= lastBuf && (best == 0 || n < best)) best = n;
+            if (best > 0 && best != d->getCurrentBufferSizeSamples()) {
+                s = mainMgr.getAudioDeviceSetup(); s.bufferSize = best;
+                err = mainMgr.setAudioDeviceSetup(s, true);
+            }
+        }
+        return err;
     }
     void openMain() {
         llWait = 0;
