@@ -7,7 +7,8 @@ include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.6 GIT_SHALLOW ON)
 FetchContent_MakeAvailable(JUCE)
 
-juce_add_gui_app(VoxMix PRODUCT_NAME "VoxMix" NEEDS_WEBVIEW2 TRUE)
+juce_add_gui_app(VoxMix PRODUCT_NAME "VoxMix" NEEDS_WEBVIEW2 TRUE
+  ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/UI/VoxMix.png")
 juce_add_binary_data(UIData SOURCES UI/voXmiX_mixer.html)   # UI HTML ditanam ke dalam exe
 target_sources(VoxMix PRIVATE Source/Main.cpp)
 target_compile_definitions(VoxMix PRIVATE

@@ -22,6 +22,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 CloseApplications=yes
 RestartApplications=no
 WizardStyle=modern
+SetupIconFile=VoxMix.ico
 DisableProgramGroupPage=yes
 
 [Files]
