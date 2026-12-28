@@ -57,16 +57,13 @@ public:
         setSize(720, 758);
         mainMgr.initialise(2, 2, nullptr, true);
         mainMgr.addAudioCallback(&engine);
-        cableMgr.initialise(2, 0, nullptr, true);
-        cableMgr.closeAudioDevice();   // jangan menyadap mic default; baru dibuka saat sumber musik dipilih
-        cableMgr.addAudioCallback(&engine.tap);
         startTimerHz(30);
     }
     ~MainComponent() override {
         stopThread(5000); stopTimer(); savePluginStates(); windows.clear(); youtube.reset();
         for (int k = 0; k < 2; ++k) loadingMarker(k).deleteFile();
         for (auto& m : mirror) m.reset();   // lepas pendengar sebelum plugin dibuang
-        cableMgr.removeAudioCallback(&engine.tap); mainMgr.removeAudioCallback(&engine);
+        mainMgr.removeAudioCallback(&engine);
         for (auto& s : engine.strips) { s.tone.set(nullptr, 48000, 512); s.fx.set(nullptr, 48000, 512); }
     }
     void resized() override { web.setBounds(getLocalBounds()); }
@@ -118,7 +115,7 @@ private:
 
     void setSource(int i, const String& kind) {
         if (i < 0 || i >= kStrips) return;
-        engine.strips[i].src = kind == "mic" ? Strip::Mic : kind == "cable" ? Strip::Cable : Strip::Off;
+        engine.strips[i].src = kind == "mic" ? Strip::Mic : Strip::Off;
     }
 
     // ---- YouTube: jendela milik VoxMix di separuh kiri (suaranya diatur channel Musik), VoxMix di separuh kanan
@@ -127,11 +124,14 @@ private:
         Rectangle<int> area(0, 0, 1280, 720);
         if (auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay()) area = d->userArea;
         const int half = area.getWidth() / 2;
+        if (auto* w = getTopLevelComponent()) boundsBefore = w->getBounds();
         if (auto* w = getTopLevelComponent()) w->setBounds(area.getX() + half, area.getY(), area.getWidth() - half, area.getHeight());
         Component::SafePointer<MainComponent> safe(this);
         youtube = std::make_unique<YouTubeWindow>(dataDir().getChildFile("YouTubeView"), area.withWidth(half), [safe] {
-            if (safe != nullptr) { safe->youtube.reset(); safe->ytPeak[0] = safe->ytPeak[1] = 0; safe->applySettings(safe->settings); } });
-        applySettings(settings);   // selama jendela ini terbuka, VB-Cable tidak disadap (supaya lagu tidak dobel)
+            if (safe == nullptr) return;
+            safe->youtube.reset(); safe->ytPeak[0] = safe->ytPeak[1] = 0;
+            if (auto* w = safe->getTopLevelComponent()) w->setBounds(safe->boundsBefore);   // kembali ke ukuran semula
+        });
         if (defaultOutputIsCable()) say("Speaker Windows masih CABLE Input. Ganti ke Speakers supaya lagu terdengar");
         else say("YouTube dibuka di kiri, atur lewat channel Musik");
     }
@@ -144,7 +144,7 @@ private:
     }
     // Hitungannya disamakan dengan Engine (channel Musik = strip 1)
     void updateYouTube() {
-        if (youtube == nullptr) return;
+        if (youtube == nullptr || !youtube->web->loaded) return;   // skrip baru dikirim setelah halaman siap
         const auto& p = mixNow.s[1];
         const bool anySolo = mixNow.s[0].solo || p.solo, anyPfl = mixNow.s[0].pfl || p.pfl;
         auto lin = [](float db) { return db <= -60.f ? 0.f : Decibels::decibelsToGain(db); };
@@ -191,9 +191,7 @@ private:
     }
     void applySettings(const var& st) {
         if (!st.isObject()) return;
-        settings = st;
-        auto inV = st["inV"].toString(), inM = st["inM"].toString(), out = st["out"].toString();
-        if (youtube != nullptr) inM = {};
+        auto inV = st["inV"].toString(), out = st["out"].toString();
         if (auto* ty = mainMgr.getCurrentDeviceTypeObject()) {   // kosong = pakai default Windows
             const auto inputs = ty->getDeviceNames(true);
             const auto outputs = ty->getDeviceNames(false);
@@ -208,11 +206,6 @@ private:
         if (inV != lastIn || out != lastOut || size != lastBuf || mainMgr.getCurrentAudioDevice() == nullptr) {
             lastIn = inV; lastOut = out; lastBuf = size;
             openMain();
-        }
-        if (inM != lastCable || (inM.isNotEmpty() && cableMgr.getCurrentAudioDevice() == nullptr)) {
-            if (inM.isEmpty()) cableMgr.closeAudioDevice();   // belum ada Stereo Mix / VB-Cable: musik senyap
-            else openCable(inM);
-            lastCable = inM;
         }
     }
     // Mic -> speaker: pakai mode Low Latency Windows kalau driver mendukung, kalau tidak kembali ke mode biasa.
@@ -248,40 +241,6 @@ private:
         }
         auto* o = new DynamicObject(); o->setProperty("type", "latency"); o->setProperty("text", t); emit(o);
     }
-    void openCable(const String& name) {
-        auto cs = cableMgr.getAudioDeviceSetup(); cs.inputDeviceName = name; cs.outputDeviceName = {};
-        cs.useDefaultInputChannels = true; cs.useDefaultOutputChannels = false;
-        cableError = cableMgr.setAudioDeviceSetup(cs, true); if (cableError.isNotEmpty()) say("VB-Cable: " + cableError);
-    }
-    // Tiap ~1 detik: kalau pengambil suara musik berhenti (JUCE mematikannya saat kabel diam), buka lagi.
-    // Status dikirim ke layar setelan supaya kelihatan macetnya di mana.
-    void checkCable() {
-        const auto calls = engine.tap.calls.load();
-        auto* d = cableMgr.getCurrentAudioDevice();
-        const bool running = d != nullptr && d->isPlaying() && calls != lastCalls;
-        lastCalls = calls;
-        cableStall = running || lastCable.isEmpty() ? 0 : cableStall + 1;
-        if (cableStall >= 3) {
-            cableStall = 0; ++cableRestarts;
-            cableMgr.closeAudioDevice();   // tanpa ditutup dulu, setup yang sama tidak dibuka ulang
-            openCable(lastCable);
-        }
-        auto* out = mainMgr.getCurrentAudioDevice();
-        const float db = Decibels::gainToDecibels(engine.tap.level.exchange(0), -99.f);
-        String t;
-        if (youtube != nullptr) {
-            t << "Musik dari: jendela YouTube VoxMix";
-            if (defaultOutputIsCable()) t << "\nSpeaker Windows masih CABLE Input, ganti ke Speakers";
-        } else {
-        t << "Musik dari: " << (lastCable.isEmpty() ? String("(belum dipilih)") : lastCable)
-          << "\nPengambil suara: " << (running ? "jalan" : "BERHENTI") << ", nyala ulang " << cableRestarts << "x"
-          << "\nSuara masuk: " << (db <= -90.f ? String("diam") : String(roundToInt(db)) + " dB")
-          << "\nKeluar ke: " << (out != nullptr ? out->getName() : String("(tidak ada)"));
-        if (cableError.isNotEmpty()) t << "\nError: " << cableError;
-        }
-        auto* o = new DynamicObject(); o->setProperty("type", "cable"); o->setProperty("text", t); emit(o);
-    }
-
     // ---- plugin VST3
     void run() override {   // thread: pindai plugin
         KnownPluginList list;
@@ -456,7 +415,7 @@ private:
 
     // ---- meter ke UI
     void timerCallback() override {
-        if (tick % 30 == 0) { checkMain(); checkCable(); }
+        if (tick % 30 == 0) checkMain();
         if (tick % 2 == 0) updateYouTube();
         if (++tick % 60 == 0)   // tiap ~2 detik cek perangkat yang dicolok/dicabut
             if (auto* ty = mainMgr.getCurrentDeviceTypeObject()) {
@@ -471,12 +430,12 @@ private:
         ytPeak[0] *= 0.6f; ytPeak[1] *= 0.6f;   // hasil dari halaman datang tidak tiap putaran
     }
 
-    Engine engine; AudioDeviceManager mainMgr, cableMgr; AudioPluginFormatManager pluginFmt;
+    Engine engine; AudioDeviceManager mainMgr; AudioPluginFormatManager pluginFmt;
     Array<PluginDescription> plugins; OwnedArray<PluginWindow> windows;
-    String lastIn, lastOut, lastCable, cableError; int lastBuf = 0, cableStall = 0, cableRestarts = 0; uint32 lastCalls = 0;
+    String lastIn, lastOut; int lastBuf = 0;
     static constexpr const char* kLowLatency = "Windows Audio (Low Latency Mode)";
     bool llFailed = false; int llWait = 0; uint32 llCalls = 0;
-    MixParams mixNow; var settings; float ytPeak[2] = { 0, 0 }; std::unique_ptr<YouTubeWindow> youtube;
+    MixParams mixNow; Rectangle<int> boundsBefore; float ytPeak[2] = { 0, 0 }; std::unique_ptr<YouTubeWindow> youtube;
     String lastSig; int tick = 0; std::unique_ptr<XmlElement> savedPlugins; StringPairArray slotNames;
     std::unique_ptr<ParamMirror> mirror[2]; int loadSeq[2] = { 0, 0 };   // satu per jenis plugin (tone, efek)
     WebBrowserComponent web;

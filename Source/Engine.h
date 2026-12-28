@@ -56,57 +56,6 @@ struct PluginSlot {
     }
 };
 
-// Ambil audio dari perangkat kedua (VB-Cable) lewat FIFO
-struct InputTap : AudioIODeviceCallback {
-    AbstractFifo fifo{16384}; AudioBuffer<float> ring{2,16384};
-    AudioBuffer<float> raw{2,16384}; LagrangeInterpolator interp[2];
-    std::atomic<double> rate{48000};
-    std::atomic<uint32> calls{0}; std::atomic<float> level{0};   // untuk status di layar setelan
-    void audioDeviceAboutToStart(AudioIODevice* d) override { rate=d->getCurrentSampleRate(); fifo.reset(); for(auto& i:interp) i.reset(); }
-    void audioDeviceStopped() override {}
-    void audioDeviceIOCallbackWithContext(const float* const* in,int nIn,float* const* out,int nOut,int n,const AudioIODeviceCallbackContext&) override {
-        for (int c = 0; c < nOut; ++c)
-            if (out[c] != nullptr) FloatVectorOperations::clear(out[c], n);
-        int s1, n1, s2, n2; fifo.prepareToWrite(n, s1, n1, s2, n2);
-        auto put = [&](int dst, int cnt, int off) {
-            for (int c = 0; c < 2; ++c) {
-                const int inputChannel = nIn > 0 ? jmin(c, nIn - 1) : -1;
-                if (inputChannel >= 0 && in[inputChannel] != nullptr)
-                    ring.copyFrom(c, dst, in[inputChannel] + off, cnt);
-                else
-                    ring.clear(c, dst, cnt);
-            }
-        };
-        if(n1>0) put(s1,n1,0);
-        if(n2>0) put(s2,n2,n1);
-        fifo.finishedWrite(n1+n2);
-        ++calls;
-        for (int c = 0; c < nIn; ++c)
-            if (in[c] != nullptr) { auto r = FloatVectorOperations::findMinAndMax(in[c], n); level = jmax(level.load(), -r.getStart(), r.getEnd()); }
-    }
-    // Ambil n sampel pada sample rate output, walaupun perangkat ini berjalan di rate lain
-    void pull(AudioBuffer<float>& b,int n,double outRate) {
-        b.clear(0, 0, n);
-        b.clear(1, 0, n);
-        const double ratio = rate.load() / outRate;
-        const int need = jmin((int) std::ceil(n * ratio) + 4, raw.getNumSamples());
-        int avail=fifo.getNumReady();
-        if(avail>need+2048){ int a,x,c,d; fifo.prepareToRead(avail-need-512,a,x,c,d); fifo.finishedRead(x+d); }
-        const int got = jmin(need, fifo.getNumReady());
-        if (got <= 0) return;
-        int s1, n1, s2, n2;
-        fifo.prepareToRead(got, s1, n1, s2, n2);
-        raw.clear();                                   // underrun: sisanya nol
-        for (int c = 0; c < 2; ++c) {
-            if (n1 > 0) raw.copyFrom(c, 0, ring, c, s1, n1);
-            if (n2 > 0) raw.copyFrom(c, n1, ring, c, s2, n2);
-        }
-        int used = 0;
-        for (int c = 0; c < 2; ++c) used = interp[c].process(ratio, raw.getReadPointer(c), b.getWritePointer(c), n);
-        fifo.finishedRead(jmin(used, got));
-    }
-};
-
 // Penggeser nada satu oktaf ke atas: dua pembaca delay yang saling menyilang.
 // Tiap pembaca mulai ulang di posisi yang gelombangnya paling cocok dengan pembaca lain, supaya tidak fals.
 struct OctaveUp {
@@ -148,7 +97,7 @@ struct OctaveUp {
 };
 
 struct Strip {
-    enum { Off, Mic, Cable };
+    enum { Off, Mic };
     std::atomic<int> src{Off};
     PluginSlot tone, fx;
     using Filt = dsp::ProcessorDuplicator<dsp::IIR::Filter<float>,dsp::IIR::Coefficients<float>>;
@@ -234,8 +183,7 @@ struct Strip {
 
 class Engine : public AudioIODeviceCallback {
 public:
-    Engine(){ strips[1].src=Strip::Cable; }  // channel Musik (strip 1) default dari VB-Cable
-    Strip strips[kStrips]; InputTap tap;
+    Strip strips[kStrips];   // strip 1 (Musik) kosong di sini: lagunya diatur di jendela YouTube
     std::atomic<float> peakL{0},peakR{0};
     std::atomic<uint32> calls{0};   // untuk memastikan perangkat benar-benar jalan
     double sr=48000; int maxBlock=512;
@@ -272,7 +220,6 @@ public:
                         }
                         break;
                     }
-                    case Strip::Cable: tap.pull(work,n,sr); break;
                     default: break;
                 }
                 st.process(p,work,dry,n);
