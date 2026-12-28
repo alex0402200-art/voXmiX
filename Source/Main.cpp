@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "YouTube.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <BinaryData.h>
 
@@ -62,7 +63,7 @@ public:
         startTimerHz(30);
     }
     ~MainComponent() override {
-        stopThread(5000); stopTimer(); savePluginStates(); windows.clear();
+        stopThread(5000); stopTimer(); savePluginStates(); windows.clear(); youtube.reset();
         for (int k = 0; k < 2; ++k) loadingMarker(k).deleteFile();
         for (auto& m : mirror) m.reset();   // lepas pendengar sebelum plugin dibuang
         cableMgr.removeAudioCallback(&engine.tap); mainMgr.removeAudioCallback(&engine);
@@ -112,7 +113,7 @@ private:
             auto ft = s["fxtype"].toString(); p.fxtype = ft == "room" ? 1 : ft == "echo" ? 2 : ft == "dangdut" ? 3 : ft == "nyes" ? 4 : 0;
         }
         m.masterL = (float)(double) f["masterL"]; m.masterR = (float)(double) f["masterR"]; m.talking = (bool) v["talking"];
-        engine.setParams(m);
+        mixNow = m; engine.setParams(m);
     }
 
     void setSource(int i, const String& kind) {
@@ -120,40 +121,53 @@ private:
         engine.strips[i].src = kind == "mic" ? Strip::Mic : kind == "cable" ? Strip::Cable : Strip::Off;
     }
 
-    // ---- YouTube: jendela Chrome/Edge sendiri (mode gelap) di separuh kiri, VoxMix digeser ke separuh kanan
+    // ---- YouTube: jendela milik VoxMix di separuh kiri (suaranya diatur channel Musik), VoxMix di separuh kanan
     void openYouTube() {
+        if (youtube != nullptr) { youtube->setMinimised(false); youtube->toFront(true); return; }
         Rectangle<int> area(0, 0, 1280, 720);
         if (auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay()) area = d->userArea;
         const int half = area.getWidth() / 2;
         if (auto* w = getTopLevelComponent()) w->setBounds(area.getX() + half, area.getY(), area.getWidth() - half, area.getHeight());
-
-        Array<File> cands;
-        auto pf = File::getSpecialLocation(File::globalApplicationsDirectory);
-        auto local = File::getSpecialLocation(File::userApplicationDataDirectory).getParentDirectory().getChildFile("Local");
-        cands.add(pf.getChildFile("Google/Chrome/Application/chrome.exe"));
-       #if JUCE_WINDOWS
-        auto pf86 = File::getSpecialLocation(File::globalApplicationsDirectoryX86);
-        cands.add(pf86.getChildFile("Google/Chrome/Application/chrome.exe"));
-       #endif
-        cands.add(local.getChildFile("Google/Chrome/Application/chrome.exe"));
-       #if JUCE_WINDOWS
-        cands.add(pf86.getChildFile("Microsoft/Edge/Application/msedge.exe"));
-       #endif
-        cands.add(pf.getChildFile("Microsoft/Edge/Application/msedge.exe"));
-
-        for (auto& exe : cands) {
-            if (!exe.existsAsFile()) continue;
-            StringArray args; args.add(exe.getFullPathName());
-            args.add("--app=https://www.youtube.com");
-            args.add("--user-data-dir=" + dataDir().getChildFile("YouTube").getFullPathName());   // profil sendiri: mode gelap + posisi jendela pasti jalan
-            args.add("--window-position=" + String(area.getX()) + "," + String(area.getY()));
-            args.add("--window-size=" + String(half) + "," + String(area.getHeight()));
-            args.add("--force-dark-mode"); args.add("--no-first-run"); args.add("--no-default-browser-check");
-            ytProc = std::make_unique<ChildProcess>();
-            if (ytProc->start(args, 0)) return say("YouTube dibuka di kiri");
+        Component::SafePointer<MainComponent> safe(this);
+        youtube = std::make_unique<YouTubeWindow>(dataDir().getChildFile("YouTubeView"), area.withWidth(half), [safe] {
+            if (safe != nullptr) { safe->youtube.reset(); safe->ytPeak[0] = safe->ytPeak[1] = 0; safe->applySettings(safe->settings); } });
+        applySettings(settings);   // selama jendela ini terbuka, VB-Cable tidak disadap (supaya lagu tidak dobel)
+        if (defaultOutputIsCable()) say("Speaker Windows masih CABLE Input. Ganti ke Speakers supaya lagu terdengar");
+        else say("YouTube dibuka di kiri, atur lewat channel Musik");
+    }
+    bool defaultOutputIsCable() {
+        if (auto* ty = mainMgr.getCurrentDeviceTypeObject()) {
+            const auto names = ty->getDeviceNames(false); const int i = ty->getDefaultDeviceIndex(false);
+            return isPositiveAndBelow(i, names.size()) && names[i].containsIgnoreCase("cable");
         }
-        URL("https://www.youtube.com").launchInDefaultBrowser();
-        say("Chrome/Edge tidak ditemukan, dibuka di browser biasa");
+        return false;
+    }
+    // Hitungannya disamakan dengan Engine (channel Musik = strip 1)
+    void updateYouTube() {
+        if (youtube == nullptr) return;
+        const auto& p = mixNow.s[1];
+        const bool anySolo = mixNow.s[0].solo || p.solo, anyPfl = mixNow.s[0].pfl || p.pfl;
+        auto lin = [](float db) { return db <= -60.f ? 0.f : Decibels::decibelsToGain(db); };
+        float gl = 0, gr = 0;
+        if (anyPfl) gl = gr = p.pfl ? p.level / 75.f : 0.f;
+        else if (p.chon && !p.mute && (!anySolo || p.solo)) {
+            const float fg = lin(p.fader) * (mixNow.talking ? 0.18f : 1.f) * p.level / 75.f * 1.4142f;
+            const float a = (jlimit(-100.f, 100.f, p.pan) + 100.f) / 200.f * MathConstants<float>::halfPi;
+            gl = fg * std::cos(a) * lin(mixNow.masterL); gr = fg * std::sin(a) * lin(mixNow.masterR);
+        }
+        String js(kYouTubeScript);
+        js << "({a:" << Decibels::decibelsToGain(p.gain + (p.pad ? -20.f : 0.f)) << ",l:" << gl << ",r:" << gr
+           << ",eq:[" << (p.eqon ? p.low : 0.f) << "," << (p.eqon ? p.mid : 0.f) << "," << (p.eqon ? p.high : 0.f) << "],e7:[";
+        for (int b = 0; b < 7; ++b) js << (b ? "," : "") << (p.e7on ? p.e7[b] : 0.f);
+        js << "]})";
+        Component::SafePointer<MainComponent> safe(this);
+        youtube->web->evaluateJavascript(js, [safe](WebBrowserComponent::EvaluationResult r) {
+            if (safe == nullptr) return;
+            if (auto* v = r.getResult())
+                if (auto* a = v->getArray())
+                    if (a->size() == 2)
+                        for (int c = 0; c < 2; ++c) safe->ytPeak[c] = jmax(safe->ytPeak[c], (float) (double) a->getReference(c));
+        });
     }
 
     // ---- perangkat audio
@@ -177,7 +191,9 @@ private:
     }
     void applySettings(const var& st) {
         if (!st.isObject()) return;
+        settings = st;
         auto inV = st["inV"].toString(), inM = st["inM"].toString(), out = st["out"].toString();
+        if (youtube != nullptr) inM = {};
         if (auto* ty = mainMgr.getCurrentDeviceTypeObject()) {   // kosong = pakai default Windows
             const auto inputs = ty->getDeviceNames(true);
             const auto outputs = ty->getDeviceNames(false);
@@ -222,11 +238,16 @@ private:
         auto* out = mainMgr.getCurrentAudioDevice();
         const float db = Decibels::gainToDecibels(engine.tap.level.exchange(0), -99.f);
         String t;
+        if (youtube != nullptr) {
+            t << "Musik dari: jendela YouTube VoxMix";
+            if (defaultOutputIsCable()) t << "\nSpeaker Windows masih CABLE Input, ganti ke Speakers";
+        } else {
         t << "Musik dari: " << (lastCable.isEmpty() ? String("(belum dipilih)") : lastCable)
           << "\nPengambil suara: " << (running ? "jalan" : "BERHENTI") << ", nyala ulang " << cableRestarts << "x"
           << "\nSuara masuk: " << (db <= -90.f ? String("diam") : String(roundToInt(db)) + " dB")
           << "\nKeluar ke: " << (out != nullptr ? out->getName() : String("(tidak ada)"));
         if (cableError.isNotEmpty()) t << "\nError: " << cableError;
+        }
         auto* o = new DynamicObject(); o->setProperty("type", "cable"); o->setProperty("text", t); emit(o);
     }
 
@@ -405,6 +426,7 @@ private:
     // ---- meter ke UI
     void timerCallback() override {
         if (tick % 30 == 0) checkCable();
+        if (tick % 2 == 0) updateYouTube();
         if (++tick % 60 == 0)   // tiap ~2 detik cek perangkat yang dicolok/dicabut
             if (auto* ty = mainMgr.getCurrentDeviceTypeObject()) {
                 ty->scanForDevices();
@@ -413,13 +435,15 @@ private:
             }
         if (tick % 300 == 0) savePluginStates();
         auto* o = new DynamicObject(); o->setProperty("type", "meters");
-        o->setProperty("l", Decibels::gainToDecibels(engine.peakL.exchange(0), -99.f));
-        o->setProperty("r", Decibels::gainToDecibels(engine.peakR.exchange(0), -99.f)); emit(o);
+        o->setProperty("l", Decibels::gainToDecibels(jmax(engine.peakL.exchange(0), ytPeak[0]), -99.f));
+        o->setProperty("r", Decibels::gainToDecibels(jmax(engine.peakR.exchange(0), ytPeak[1]), -99.f)); emit(o);
+        ytPeak[0] *= 0.6f; ytPeak[1] *= 0.6f;   // hasil dari halaman datang tidak tiap putaran
     }
 
     Engine engine; AudioDeviceManager mainMgr, cableMgr; AudioPluginFormatManager pluginFmt;
     Array<PluginDescription> plugins; OwnedArray<PluginWindow> windows;
-    String lastIn, lastOut, lastCable, cableError; int lastBuf = 0, cableStall = 0, cableRestarts = 0; uint32 lastCalls = 0; std::unique_ptr<ChildProcess> ytProc;
+    String lastIn, lastOut, lastCable, cableError; int lastBuf = 0, cableStall = 0, cableRestarts = 0; uint32 lastCalls = 0;
+    MixParams mixNow; var settings; float ytPeak[2] = { 0, 0 }; std::unique_ptr<YouTubeWindow> youtube;
     String lastSig; int tick = 0; std::unique_ptr<XmlElement> savedPlugins; StringPairArray slotNames;
     std::unique_ptr<ParamMirror> mirror[2]; int loadSeq[2] = { 0, 0 };   // satu per jenis plugin (tone, efek)
     WebBrowserComponent web;

@@ -78,7 +78,7 @@ dialog#set .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 <main id="mixer"><div id="status" role="status">Siap</div></main>
 <div id="toast"></div>
 <dialog id="help"><h3>Cara pakai</h3><ul>
-<li><b>Tombol CH ▼</b>: pilih Channel 1 (mikrofon) atau Musik (Stereo Mix / VB-Cable). Pakai headphone untuk mikrofon.</li>
+<li><b>Tombol CH ▼</b>: pilih Channel 1 (mikrofon) atau Musik (lagu dari jendela YouTube; speaker Windows harus Speakers, bukan CABLE Input). Pakai headphone untuk mikrofon.</li>
 <li><b>Tombol YouTube</b>: buka YouTube di samping VoxMix.</li><li>SOLO hanya membunyikan channel itu. PFL mendengarkannya sebelum fader.</li>
 <li>Knob dan fader: arahkan kursor lalu scroll 2 jari di touchpad (atau roda mouse), atau tekan panah atas/bawah. Bisa juga tekan lalu geser atas/bawah. Klik ganda untuk reset.</li>
 <li><b>EQ</b> (bawah): buka EQ 7 band untuk channel yang dipilih.</li>
@@ -431,8 +431,8 @@ const warn=()=>{const o=$('#s-out').selectedOptions[0],eo=ST.out||AUTO.out;
   $('#s-warn').textContent=o&&/cable input/i.test(o.text)?'Awas: output ke CABLE Input membuat suara berputar (feedback).':
     /stereo mix/i.test(ST.inM)&&(!eo||/realtek|speakers \/ headphones/i.test(eo))?'Awas: Musik dari Stereo Mix + output ke speaker laptop (Realtek) membuat suara berputar. Pilih output lain (speaker luar / headphone).':''};
 function fillMus(){
-  const e=$('#s-mus'),cb=INS.find(n=>/cable output/i.test(n)),sm=INS.find(n=>/stereo mix/i.test(n)),d=[sm,cb].filter(Boolean),auto=cb||sm||'';
-  e.innerHTML='<option value="">Otomatis'+(auto?' → '+(auto==sm?'Stereo Mix':'VB-Cable'):' (belum ada sumber)')+'</option>'+(sm?'<option value="'+esc(sm)+'">Stereo Mix — '+esc(sm)+'</option>':'')+(cb?'<option value="'+esc(cb)+'">VB-Cable — '+esc(cb)+'</option>':'')+(d.length?'':'<option disabled>Stereo Mix / VB-Cable tidak ditemukan</option>');
+  const e=$('#s-mus'),cb=INS.find(n=>/cable output/i.test(n)),sm=INS.find(n=>/stereo mix/i.test(n)),d=[sm,cb].filter(Boolean),auto=NATIVE?'':cb||sm||'';
+  e.innerHTML='<option value="">Otomatis'+(NATIVE?' → jendela YouTube':auto?' → '+(auto==sm?'Stereo Mix':'VB-Cable'):' (belum ada sumber)')+'</option>'+(sm?'<option value="'+esc(sm)+'">Stereo Mix — '+esc(sm)+'</option>':'')+(cb?'<option value="'+esc(cb)+'">VB-Cable — '+esc(cb)+'</option>':'')+(d.length?'':'<option disabled>Stereo Mix / VB-Cable tidak ditemukan</option>');
   if(ST.mus&&!d.includes(ST.mus))ST.mus='';
   e.value=ST.mus||'';ST.inM=ST.mus||auto;
 }
