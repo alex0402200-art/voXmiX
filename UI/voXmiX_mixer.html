@@ -436,7 +436,8 @@ function fillMus(){
   if(ST.mus&&!d.includes(ST.mus))ST.mus='';
   e.value=ST.mus||'';ST.inM=ST.mus||auto;
 }
-const lat=()=>{const [n,t]=LAT[ST.lat];$('#s-lat').value=ST.lat;$('#s-latv').textContent=t;$('#s-latn').textContent='Buffer '+n+' sampel ≈ '+(n/48).toFixed(1)+' ms'+(ac?' · terukur: '+Math.round((ac.baseLatency+(ac.outputLatency||0))*1000)+' ms':'')};
+let hostLat='';
+const lat=()=>{const [n,t]=LAT[ST.lat];$('#s-lat').value=ST.lat;$('#s-latv').textContent=t;$('#s-latn').textContent=NATIVE?hostLat:'Buffer '+n+' sampel ≈ '+(n/48).toFixed(1)+' ms'+(ac?' · terukur: '+Math.round((ac.baseLatency+(ac.outputLatency||0))*1000)+' ms':'')};
 /* semua perangkat yang terbaca Windows ditampilkan dengan nama aslinya (tidak ada yang disembunyikan).
    Otomatis = pilih perangkat eksternal (USB, lalu Bluetooth untuk output) kalau ada, kalau tidak pakai default Windows. */
 const esc=t=>String(t).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
@@ -497,6 +498,7 @@ function onHost(m){
   if(m.type=='plugins'){PLUGS=m.list;restorePlugs()}
   if(m.type=='meters'){hostPk[0]=m.l;hostPk[1]=m.r}
   if(m.type=='say')say(m.text)
+  if(m.type=='latency'){hostLat=m.text;$('#s-latn').textContent=m.text}
   if(m.type=='cable')$('#s-cable').textContent=m.text
   if(m.type=='plugfail'){if(m.slot=='fx'){S.fxplug=null;hostPlug.f=null}else{S.plugin=null;hostPlug.t=null}refresh()}   /* mesin gagal memuat: samakan tampilan */
 }

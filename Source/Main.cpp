@@ -203,19 +203,50 @@ private:
             if (out.isEmpty()) out = skipCable(outputs, defaultOutput);
         }
         int bs = (int) st.getProperty("lat", 2); static const int sizes[] = { 64, 128, 256, 512, 1024 };
-        auto setup = mainMgr.getAudioDeviceSetup();
-        setup.inputDeviceName = inV; setup.outputDeviceName = out; setup.bufferSize = sizes[jlimit(0, 4, bs)];
-        setup.useDefaultInputChannels = true; setup.useDefaultOutputChannels = true;
-        if (setup.inputDeviceName != lastIn || setup.outputDeviceName != lastOut || setup.bufferSize != lastBuf || mainMgr.getCurrentAudioDevice() == nullptr) {
-            auto err = mainMgr.setAudioDeviceSetup(setup, true);
-            if (err.isNotEmpty()) say("Perangkat: " + err);
-            lastIn = inV; lastOut = out; lastBuf = setup.bufferSize;
+        const int size = sizes[jlimit(0, 4, bs)];
+        if (inV != lastIn || out != lastOut) llFailed = false;   // perangkat lain: coba Low Latency lagi
+        if (inV != lastIn || out != lastOut || size != lastBuf || mainMgr.getCurrentAudioDevice() == nullptr) {
+            lastIn = inV; lastOut = out; lastBuf = size;
+            openMain();
         }
         if (inM != lastCable || (inM.isNotEmpty() && cableMgr.getCurrentAudioDevice() == nullptr)) {
             if (inM.isEmpty()) cableMgr.closeAudioDevice();   // belum ada Stereo Mix / VB-Cable: musik senyap
             else openCable(inM);
             lastCable = inM;
         }
+    }
+    // Mic -> speaker: pakai mode Low Latency Windows kalau driver mendukung, kalau tidak kembali ke mode biasa.
+    String applyMain() {
+        auto s = mainMgr.getAudioDeviceSetup();
+        s.inputDeviceName = lastIn; s.outputDeviceName = lastOut; s.bufferSize = lastBuf;
+        s.useDefaultInputChannels = true; s.useDefaultOutputChannels = true;
+        return mainMgr.setAudioDeviceSetup(s, true);
+    }
+    void openMain() {
+        llWait = 0;
+        if (!llFailed) {
+            mainMgr.setCurrentAudioDeviceType(kLowLatency, true);
+            if (mainMgr.getCurrentAudioDeviceType() == kLowLatency && applyMain().isEmpty() && mainMgr.getCurrentAudioDevice() != nullptr) {
+                llWait = 3; llCalls = engine.calls.load();   // 3 detik lagi dicek apakah suaranya benar jalan
+                return;
+            }
+            llFailed = true;
+        }
+        mainMgr.setCurrentAudioDeviceType("Windows Audio", true);
+        auto err = applyMain(); if (err.isNotEmpty()) say("Perangkat: " + err);
+    }
+    void checkMain() {
+        auto* d = mainMgr.getCurrentAudioDevice();
+        if (llWait > 0 && --llWait == 0 && (d == nullptr || !d->isPlaying() || engine.calls.load() == llCalls)) {
+            llFailed = true; mainMgr.closeAudioDevice(); openMain(); d = mainMgr.getCurrentAudioDevice();
+        }
+        String t("Perangkat suara tidak terbuka");
+        if (d != nullptr && d->getCurrentSampleRate() > 0) {
+            const double ms = (d->getInputLatencyInSamples() + d->getOutputLatencyInSamples()) * 1000.0 / d->getCurrentSampleRate();
+            t = String("Mode ") + (mainMgr.getCurrentAudioDeviceType() == kLowLatency ? "Low Latency" : "biasa")
+              + ", buffer asli " + String(d->getCurrentBufferSizeSamples()) + " sampel, delay sekitar " + String(roundToInt(ms)) + " ms";
+        }
+        auto* o = new DynamicObject(); o->setProperty("type", "latency"); o->setProperty("text", t); emit(o);
     }
     void openCable(const String& name) {
         auto cs = cableMgr.getAudioDeviceSetup(); cs.inputDeviceName = name; cs.outputDeviceName = {};
@@ -425,7 +456,7 @@ private:
 
     // ---- meter ke UI
     void timerCallback() override {
-        if (tick % 30 == 0) checkCable();
+        if (tick % 30 == 0) { checkMain(); checkCable(); }
         if (tick % 2 == 0) updateYouTube();
         if (++tick % 60 == 0)   // tiap ~2 detik cek perangkat yang dicolok/dicabut
             if (auto* ty = mainMgr.getCurrentDeviceTypeObject()) {
@@ -443,6 +474,8 @@ private:
     Engine engine; AudioDeviceManager mainMgr, cableMgr; AudioPluginFormatManager pluginFmt;
     Array<PluginDescription> plugins; OwnedArray<PluginWindow> windows;
     String lastIn, lastOut, lastCable, cableError; int lastBuf = 0, cableStall = 0, cableRestarts = 0; uint32 lastCalls = 0;
+    static constexpr const char* kLowLatency = "Windows Audio (Low Latency Mode)";
+    bool llFailed = false; int llWait = 0; uint32 llCalls = 0;
     MixParams mixNow; var settings; float ytPeak[2] = { 0, 0 }; std::unique_ptr<YouTubeWindow> youtube;
     String lastSig; int tick = 0; std::unique_ptr<XmlElement> savedPlugins; StringPairArray slotNames;
     std::unique_ptr<ParamMirror> mirror[2]; int loadSeq[2] = { 0, 0 };   // satu per jenis plugin (tone, efek)

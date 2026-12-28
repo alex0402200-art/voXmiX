@@ -237,6 +237,7 @@ public:
     Engine(){ strips[1].src=Strip::Cable; }  // channel Musik (strip 1) default dari VB-Cable
     Strip strips[kStrips]; InputTap tap;
     std::atomic<float> peakL{0},peakR{0};
+    std::atomic<uint32> calls{0};   // untuk memastikan perangkat benar-benar jalan
     double sr=48000; int maxBlock=512;
     void setParams(const MixParams& m){ const ScopedLock l(pl); P=m; }
 
@@ -249,6 +250,7 @@ public:
     void audioDeviceIOCallbackWithContext(const float* const* in,int nIn,float* const* out,int nOut,int total,const AudioIODeviceCallbackContext&) override {
         for (int c = 0; c < nOut; ++c)
             if (out[c] != nullptr) FloatVectorOperations::clear(out[c], total);
+        ++calls;
         { const ScopedTryLock l(pl); if(l.isLocked()) cur=P; }
         bool anySolo=false; for(auto& s:cur.s) anySolo|=s.solo;
         bool anyPfl=false; for(auto& s:cur.s) anyPfl|=s.pfl;
