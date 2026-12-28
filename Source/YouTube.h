@@ -34,9 +34,41 @@ static const char* const kYouTubeScript = R"JS((function(p){
   return V.an.map(function(a){a.getFloatTimeDomainData(V.buf);var m=0;for(var k=0;k<V.buf.length;k++)m=Math.max(m,Math.abs(V.buf[k]));return m});
 }))JS";
 
+// Mode gelap YouTube disimpan di cookie PREF (bit 0x400 pada f6); pasang sekali lalu muat ulang.
+static const char* const kYouTubeDark = R"JS((function(){
+  if(!/(^|\.)youtube\.com$/.test(location.hostname))return;
+  var m=document.cookie.match(/(?:^|; )PREF=([^;]*)/),q=new URLSearchParams(m?m[1]:''),f=parseInt(q.get('f6')||'0',16);
+  if((f&0x400)||sessionStorage.getItem('voxdark'))return;
+  sessionStorage.setItem('voxdark','1');
+  q.set('f6',(f|0x400).toString(16));
+  document.cookie='PREF='+q+';domain=.youtube.com;path=/;max-age=31536000;secure';
+  location.reload();
+})())JS";
+
 struct YouTubeView : WebBrowserComponent {
     using WebBrowserComponent::WebBrowserComponent;
     void newWindowAttemptingToLoad(const String& url) override { goToURL(url); }   // link "tab baru" tetap di jendela ini
+
+    void pageFinishedLoading(const String& url) override {
+        if (!url.contains("youtube.com")) return;
+        loaded = true; evaluateJavascript(kYouTubeDark);
+    }
+    // Muatan pertama bisa dilaporkan "terputus" (kode 9). Jangan tampilkan halaman error bawaan: coba muat lagi.
+    bool pageLoadHadNetworkError(const String& info) override {
+        if (loaded || waiting) return false;
+        waiting = true;
+        Component::SafePointer<Component> safe(this);
+        Timer::callAfterDelay(2500, [safe, this, info] {
+            if (safe == nullptr) return;
+            waiting = false;
+            if (loaded) return;
+            if (++tries <= 3) goToURL("https://www.youtube.com");
+            else goToURL("data:text/html,<body style='background:black;color:white;font:18px sans-serif;padding:24px'>"
+                         "YouTube gagal dimuat (" + info + "). Cek internet, lalu tutup jendela ini dan buka lagi.</body>");
+        });
+        return false;
+    }
+    bool loaded = false, waiting = false; int tries = 0;
 };
 
 struct YouTubeWindow : DocumentWindow {
