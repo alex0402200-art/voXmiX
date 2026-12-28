@@ -61,6 +61,7 @@ struct InputTap : AudioIODeviceCallback {
     AbstractFifo fifo{16384}; AudioBuffer<float> ring{2,16384};
     AudioBuffer<float> raw{2,16384}; LagrangeInterpolator interp[2];
     std::atomic<double> rate{48000};
+    std::atomic<uint32> calls{0}; std::atomic<float> level{0};   // untuk status di layar setelan
     void audioDeviceAboutToStart(AudioIODevice* d) override { rate=d->getCurrentSampleRate(); fifo.reset(); for(auto& i:interp) i.reset(); }
     void audioDeviceStopped() override {}
     void audioDeviceIOCallbackWithContext(const float* const* in,int nIn,float* const* out,int nOut,int n,const AudioIODeviceCallbackContext&) override {
@@ -79,6 +80,9 @@ struct InputTap : AudioIODeviceCallback {
         if(n1>0) put(s1,n1,0);
         if(n2>0) put(s2,n2,n1);
         fifo.finishedWrite(n1+n2);
+        ++calls;
+        for (int c = 0; c < nIn; ++c)
+            if (in[c] != nullptr) { auto r = FloatVectorOperations::findMinAndMax(in[c], n); level = jmax(level.load(), -r.getStart(), r.getEnd()); }
     }
     // Ambil n sampel pada sample rate output, walaupun perangkat ini berjalan di rate lain
     void pull(AudioBuffer<float>& b,int n,double outRate) {

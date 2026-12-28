@@ -197,13 +197,37 @@ private:
         }
         if (inM != lastCable || (inM.isNotEmpty() && cableMgr.getCurrentAudioDevice() == nullptr)) {
             if (inM.isEmpty()) cableMgr.closeAudioDevice();   // belum ada Stereo Mix / VB-Cable: musik senyap
-            else {
-                auto cs = cableMgr.getAudioDeviceSetup(); cs.inputDeviceName = inM; cs.outputDeviceName = {};
-                cs.useDefaultInputChannels = true; cs.useDefaultOutputChannels = false;
-                auto err = cableMgr.setAudioDeviceSetup(cs, true); if (err.isNotEmpty()) say("VB-Cable: " + err);
-            }
+            else openCable(inM);
             lastCable = inM;
         }
+    }
+    void openCable(const String& name) {
+        auto cs = cableMgr.getAudioDeviceSetup(); cs.inputDeviceName = name; cs.outputDeviceName = {};
+        cs.useDefaultInputChannels = true; cs.useDefaultOutputChannels = false;
+        cableError = cableMgr.setAudioDeviceSetup(cs, true); if (cableError.isNotEmpty()) say("VB-Cable: " + cableError);
+    }
+    // Tiap ~1 detik: kalau pengambil suara musik berhenti (JUCE mematikannya saat kabel diam), buka lagi.
+    // Status dikirim ke layar setelan supaya kelihatan macetnya di mana.
+    void checkCable() {
+        const auto calls = engine.tap.calls.load();
+        auto* d = cableMgr.getCurrentAudioDevice();
+        const bool running = d != nullptr && d->isPlaying() && calls != lastCalls;
+        lastCalls = calls;
+        cableStall = running || lastCable.isEmpty() ? 0 : cableStall + 1;
+        if (cableStall >= 3) {
+            cableStall = 0; ++cableRestarts;
+            cableMgr.closeAudioDevice();   // tanpa ditutup dulu, setup yang sama tidak dibuka ulang
+            openCable(lastCable);
+        }
+        auto* out = mainMgr.getCurrentAudioDevice();
+        const float db = Decibels::gainToDecibels(engine.tap.level.exchange(0), -99.f);
+        String t;
+        t << "Musik dari: " << (lastCable.isEmpty() ? String("(belum dipilih)") : lastCable)
+          << "\nPengambil suara: " << (running ? "jalan" : "BERHENTI") << ", nyala ulang " << cableRestarts << "x"
+          << "\nSuara masuk: " << (db <= -90.f ? String("diam") : String(roundToInt(db)) + " dB")
+          << "\nKeluar ke: " << (out != nullptr ? out->getName() : String("(tidak ada)"));
+        if (cableError.isNotEmpty()) t << "\nError: " << cableError;
+        auto* o = new DynamicObject(); o->setProperty("type", "cable"); o->setProperty("text", t); emit(o);
     }
 
     // ---- plugin VST3
@@ -380,6 +404,7 @@ private:
 
     // ---- meter ke UI
     void timerCallback() override {
+        if (tick % 30 == 0) checkCable();
         if (++tick % 60 == 0)   // tiap ~2 detik cek perangkat yang dicolok/dicabut
             if (auto* ty = mainMgr.getCurrentDeviceTypeObject()) {
                 ty->scanForDevices();
@@ -394,7 +419,7 @@ private:
 
     Engine engine; AudioDeviceManager mainMgr, cableMgr; AudioPluginFormatManager pluginFmt;
     Array<PluginDescription> plugins; OwnedArray<PluginWindow> windows;
-    String lastIn, lastOut, lastCable; int lastBuf = 0; std::unique_ptr<ChildProcess> ytProc;
+    String lastIn, lastOut, lastCable, cableError; int lastBuf = 0, cableStall = 0, cableRestarts = 0; uint32 lastCalls = 0; std::unique_ptr<ChildProcess> ytProc;
     String lastSig; int tick = 0; std::unique_ptr<XmlElement> savedPlugins; StringPairArray slotNames;
     std::unique_ptr<ParamMirror> mirror[2]; int loadSeq[2] = { 0, 0 };   // satu per jenis plugin (tone, efek)
     WebBrowserComponent web;

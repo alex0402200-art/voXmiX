@@ -95,7 +95,7 @@ dialog#set .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 <label>Input vokal (mikrofon)</label><select id="s-in"></select>
 <label>Input musik</label><select id="s-mus"></select>
 <label>Output (speaker / headphone)</label><select id="s-out"></select>
-<small id="s-note"></small><div class="warn" id="s-warn"></div>
+<small id="s-note"></small><small id="s-cable" style="display:block;white-space:pre-line;margin-top:4px"></small><div class="warn" id="s-warn"></div>
 <label>Latensi suara vokal: <b id="s-latv"></b></label><input type="range" id="s-lat" min="0" max="4" step="1"><small id="s-latn"></small>
 <div class="row"><button type="button" id="s-scan">Cari perangkat</button><button type="button" id="s-help">Bantuan</button><button type="button" id="s-close">Tutup</button></div></dialog>
 <script>
@@ -497,6 +497,7 @@ function onHost(m){
   if(m.type=='plugins'){PLUGS=m.list;restorePlugs()}
   if(m.type=='meters'){hostPk[0]=m.l;hostPk[1]=m.r}
   if(m.type=='say')say(m.text)
+  if(m.type=='cable')$('#s-cable').textContent=m.text
   if(m.type=='plugfail'){if(m.slot=='fx'){S.fxplug=null;hostPlug.f=null}else{S.plugin=null;hostPlug.t=null}refresh()}   /* mesin gagal memuat: samakan tampilan */
 }
 /* ---------- pulihkan pengaturan terakhir ---------- */
