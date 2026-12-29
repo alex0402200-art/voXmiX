@@ -56,43 +56,91 @@ struct PluginSlot {
     }
 };
 
-// Penggeser nada satu oktaf ke atas: dua pembaca delay yang saling menyilang.
-// Tiap pembaca mulai ulang di posisi yang gelombangnya paling cocok dengan pembaca lain, supaya tidak fals.
+// Nada naik satu oktaf TANPA mengubah warna suara (metode PSOLA), supaya tidak seperti chipmunk:
+// potongan sepanjang dua getaran suara asli disusun ulang dua kali lebih rapat.
 struct OctaveUp {
-    static constexpr int size = 16384;
-    float buf[size] = {}; int w = 0, win = 1920, maxLag = 480, len = 384;
-    int age[2] = {0, 0}; float delay[2] = {0, 0};
+    static constexpr int size = 16384, mask = size - 1;
+    float in[size] = {}, out[size] = {}, dec[1024] = {};
+    int marks[64] = {}; int nMarks = 0, head = 0;
+    int now = 0, synth = 0, lastMark = 0, tMax = 600, tMin = 96, latency = 1200, hop = 480, step = 4;
+    int decPos = 0, decCount = 0, sinceDetect = 0; float decSum = 0; float period = 240; bool voiced = false;
     void prepare(double sr) {
-        win = (int) jmin(sr * 0.04, 7680.0); maxLag = (int) jmin(sr * 0.012, 2304.0); len = (int) jmin(sr * 0.008, 1536.0);
-        reset();
+        step = jlimit(1, 16, roundToInt(sr / 12000.0));
+        tMax = jmin(2400, (int) (sr / 80.0)); tMin = (int) (sr / 500.0);
+        latency = 2 * tMax; hop = (int) (sr * 0.01); reset();
     }
     void reset() {
-        std::fill(buf, buf + size, 0.f); w = 0;
-        age[0] = 0; age[1] = win / 2; delay[0] = 2.f + (float) win; delay[1] = 2.f + (float) win * 0.5f;
+        std::fill(in, in + size, 0.f); std::fill(out, out + size, 0.f); std::fill(dec, dec + 1024, 0.f);
+        now = 0; synth = 0; lastMark = 0; nMarks = head = 0; decPos = decCount = sinceDetect = 0; decSum = 0;
+        period = (float) tMax * 0.4f; voiced = false;
     }
-    float at(int back) const { return buf[(w - back + size * 2) % size]; }
-    int bestLag(int other) const {
-        int best = 0; float bestScore = 0;
-        for (int lag = 0; lag < maxLag; ++lag) {
-            float xy = 0, yy = 1.0e-9f;
-            for (int j = 0; j < len; j += 2) { const float y = at(win + 2 + lag + j); xy += at(other + j) * y; yy += y * y; }
-            const float score = xy / std::sqrt(yy);
-            if (score > bestScore) { bestScore = score; best = lag; }
+    // Cari panjang satu getaran (algoritma YIN) pada sinyal yang diperkecil
+    void detect() {
+        const int lo = jmax(2, tMin / step), hi = jmin(200, tMax / step), W = 384;
+        float x[600], d[201];
+        for (int i = 0; i < W + hi; ++i) x[i] = dec[(decPos - (W + hi) + i + 2048) & 1023];
+        float energy = 0; for (int i = hi; i < W + hi; ++i) energy += x[i] * x[i];
+        voiced = false;
+        if (energy / (float) W < 1.0e-6f) return;
+        float sum = 0; d[0] = 1;
+        for (int lag = 1; lag <= hi; ++lag) {
+            float e = 0;
+            for (int i = 0; i < W; ++i) { const float q = x[i + hi] - x[i + hi - lag]; e += q * q; }
+            sum += e; d[lag] = sum > 0 ? e * (float) lag / sum : 1.f;
         }
-        return best;
+        for (int lag = lo; lag < hi; ++lag)
+            if (d[lag] < 0.2f) {
+                while (lag + 1 < hi && d[lag + 1] < d[lag]) ++lag;
+                const float a = d[lag - 1], b = d[lag], c = d[lag + 1], den = a - 2 * b + c;
+                const float frac = den != 0 ? jlimit(-0.5f, 0.5f, 0.5f * (a - c) / den) : 0.f;
+                period = jlimit((float) tMin, (float) tMax, ((float) lag + frac) * (float) step); voiced = true; return;
+            }
+    }
+    // Penanda tiap getaran: posisi yang bentuk gelombangnya paling mirip dengan penanda sebelumnya
+    void addMarks() {
+        const int T = (int) period, reach = T / 5;
+        if (now - lastMark > 4 * tMax) lastMark = now - 2 * tMax;
+        while (lastMark + T + reach + T / 2 < now) {
+            int best = lastMark + T;
+            if (voiced) {
+                float bestScore = -1.0e30f;
+                for (int c = lastMark + T - reach; c <= lastMark + T + reach; ++c) {
+                    float xy = 0, yy = 1.0e-9f;
+                    for (int j = -T / 2; j < T / 2; j += 3) { const float y = in[(c + j) & mask]; xy += in[(lastMark + j) & mask] * y; yy += y * y; }
+                    const float score = xy / std::sqrt(yy);
+                    if (score > bestScore) { bestScore = score; best = c; }
+                }
+            }
+            lastMark = best; marks[head] = best; head = (head + 1) & 63; nMarks = jmin(nMarks + 1, 64);
+        }
+    }
+    void addGrains() {
+        const int T = jmax(tMin, (int) period);
+        while (synth <= now - latency + T) {
+            int src = synth, dist = 1 << 30;
+            for (int i = 0; i < nMarks; ++i) {
+                const int m = marks[(head - 1 - i + 128) & 63], d = std::abs(m - synth);
+                if (d < dist && m + T <= now) { dist = d; src = m; }
+            }
+            const float g = voiced ? 0.75f : 0.5f;
+            for (int j = -T; j < T; ++j) {
+                const float w = 0.5f + 0.5f * std::cos(MathConstants<float>::pi * (float) j / (float) T);
+                if (synth + j >= now - latency) out[(synth + j) & mask] += g * w * in[(src + j) & mask];
+            }
+            synth += voiced ? T / 2 : T;   // suara bernada: dua kali lebih rapat; desis/konsonan: apa adanya
+        }
     }
     float process(float x) {
-        buf[w] = x;
-        float out = 0;
-        for (int t = 0; t < 2; ++t) {
-            if (age[t] >= win) { age[t] = 0; delay[t] = (float) (win + 2 + bestLag((int) delay[1 - t])); }
-            const float s = std::sin(MathConstants<float>::pi * (float) age[t] / (float) win);
-            out += s * s * at((int) delay[t]);
-            delay[t] -= 1.f;      // dibaca 2x lebih cepat
-            ++age[t];
-        }
-        w = (w + 1) % size;
-        return out;
+        in[now & mask] = x;
+        decSum += x;
+        if (++decCount >= step) { dec[decPos] = decSum / (float) step; decPos = (decPos + 1) & 1023; decCount = 0; decSum = 0; }
+        if (++sinceDetect >= hop) { sinceDetect = 0; detect(); }
+        ++now;
+        addMarks(); addGrains();
+        float y = 0;
+        if (now > latency) { auto& o = out[(now - latency - 1) & mask]; y = o; o = 0; }
+        if (now > (1 << 29)) reset();
+        return y;
     }
 };
 
